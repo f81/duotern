@@ -255,7 +255,9 @@ public final class StencilActivity extends NativeActivity {
     private int asks;
     private static final int ASKS = 3;
     private static final long ASK_AGAIN_MS = 1000;
-    private final Runnable askAgain = this::askForMainScreen;
+    private final Runnable askAgain = this::askAgain;
+    // The system may still animate the launch that created it (UI thread only).
+    private boolean launching = true;
     // How long the system takes to tell a window that changed screens about its focus.
     private static final long FOCUS_SETTLES_MS = 300;
     private final SpeechInput speech = new SpeechInput(this);
@@ -356,20 +358,40 @@ public final class StencilActivity extends NativeActivity {
 
     /**
      * Asks the system to take the activity to the main screen, and again in a moment while
-     * it has not: a launch still going on can undo the move.
+     * it has not. Not while it animates the launch: Android 15 ends that by putting what
+     * the activity draws back on the screen it was launched on, and the main one stays
+     * black.
      */
     private void askForMainScreen() {
-        if (asks > 0 && !SecondScreen.misplaced(this)) {
-            lookAtScreen();
-        } else if (++asks > ASKS) {
+        asks++;
+        if (keptOnSecondScreen()) {
             if (second != null) {
                 second.look();
             }
+            return;
+        }
+        if (resumed && !launching) {
+            comeToMainScreen();
+        }
+        getWindow().getDecorView().removeCallbacks(askAgain);
+        getWindow().getDecorView().postDelayed(askAgain, ASK_AGAIN_MS);
+    }
+
+    private void askAgain() {
+        launching = false;
+        if (SecondScreen.misplaced(this)) {
+            askForMainScreen();
         } else {
-            if (resumed) {
-                comeToMainScreen();
-            }
-            getWindow().getDecorView().postDelayed(askAgain, ASK_AGAIN_MS);
+            lookAtScreen();
+        }
+    }
+
+    @Override
+    public void onEnterAnimationComplete() {
+        super.onEnterAnimationComplete();
+        launching = false;
+        if (asks > 0) {
+            askAgain();
         }
     }
 
