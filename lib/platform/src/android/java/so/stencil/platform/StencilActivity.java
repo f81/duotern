@@ -248,8 +248,14 @@ public final class StencilActivity extends NativeActivity {
     private boolean started;
     // The other screen, once native code asked for it (UI thread only).
     private SecondScreen second;
-    // The activity is on the other screen and asked to leave it (UI thread only).
-    private boolean leaving;
+    // The screen the activity's window was last laid out on (UI thread only).
+    private int screen = Display.INVALID_DISPLAY;
+    // How often it asked to leave the other screen since it got there; more than ASKS:
+    // the system keeps it there (UI thread only).
+    private int asks;
+    private static final int ASKS = 3;
+    private static final long ASK_AGAIN_MS = 1000;
+    private final Runnable askAgain = this::askForMainScreen;
     // How long the system takes to tell a window that changed screens about its focus.
     private static final long FOCUS_SETTLES_MS = 300;
     private final SpeechInput speech = new SpeechInput(this);
@@ -288,6 +294,11 @@ public final class StencilActivity extends NativeActivity {
         // Do not replace NativeActivity's content view or take its surface/input queue.
         addContentView(editor, new ViewGroup.LayoutParams(1, 1));
         editor.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
+            Display display = editor.getDisplay();
+            if (display != null && display.getDisplayId() != screen) {
+                screen = display.getDisplayId();
+                editor.post(this::lookAtScreen);
+            }
             WindowInsets insets = editor.getRootWindowInsets();
             boolean keyboard = insets != null && (Build.VERSION.SDK_INT >= 30
                     ? insets.isVisible(WindowInsets.Type.ime())
@@ -324,20 +335,47 @@ public final class StencilActivity extends NativeActivity {
     /**
      * Takes the activity to the main screen when it is on the device's other one, which
      * only native code's second window fits: Android starts an app, or moves it, to the
-     * screen whose launcher the user tapped. It asks once for each time it finds itself
-     * there; where the system keeps it, it stays.
+     * screen whose launcher the user tapped.
      */
-    private void leaveSecondScreen() {
+    private void lookAtScreen() {
         boolean misplaced = SecondScreen.misplaced(this);
-        if (misplaced && !leaving) {
-            comeToMainScreen();
-        } else if (leaving && !misplaced) {
+        if (misplaced && asks == 0 && resumed) {
+            askForMainScreen();
+        } else if (!misplaced && asks > 0) {
+            asks = 0;
+            getWindow().getDecorView().removeCallbacks(askAgain);
             getWindow().getDecorView().postDelayed(this::claimFocus, FOCUS_SETTLES_MS);
+            if (second != null) {
+                second.left();
+            }
         }
-        leaving = misplaced;
         if (second != null) {
             second.look();
         }
+    }
+
+    /**
+     * Asks the system to take the activity to the main screen, and again in a moment while
+     * it has not: a launch still going on can undo the move.
+     */
+    private void askForMainScreen() {
+        if (asks > 0 && !SecondScreen.misplaced(this)) {
+            lookAtScreen();
+        } else if (++asks > ASKS) {
+            if (second != null) {
+                second.look();
+            }
+        } else {
+            if (resumed) {
+                comeToMainScreen();
+            }
+            getWindow().getDecorView().postDelayed(askAgain, ASK_AGAIN_MS);
+        }
+    }
+
+    /** Whether the system keeps the activity on the other screen though it asked to leave. */
+    boolean keptOnSecondScreen() {
+        return asks > ASKS;
     }
 
     /** Brings the activity to the front of the main screen, and the focus with it. */
@@ -1604,14 +1642,17 @@ public final class StencilActivity extends NativeActivity {
     protected void onResume() {
         super.onResume();
         resumed = true;
-        leaveSecondScreen();
+        if (keptOnSecondScreen()) {
+            asks = 0;
+        }
+        lookAtScreen();
     }
 
     // Moving to another screen is one of the changes the manifest has the activity handle.
     @Override
     public void onConfigurationChanged(Configuration config) {
         super.onConfigurationChanged(config);
-        leaveSecondScreen();
+        lookAtScreen();
     }
 
     @Override

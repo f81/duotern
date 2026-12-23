@@ -40,8 +40,16 @@ final class SecondScreen implements DisplayManager.DisplayListener {
     // DisplayManager.DISPLAY_CATEGORY_BUILT_IN_DISPLAYS, a constant since Android 16.
     private static final String CATEGORY_BUILT_IN =
             "android.hardware.display.category.BUILT_IN_DISPLAYS";
-    // How long after the system took the panel away it is shown again.
+    // Display's types, which the SDK hides as it does Display.getType: built in, on a cable.
+    private static final int TYPE_INTERNAL = 1;
+    private static final int TYPE_EXTERNAL = 2;
+    // The model whose lower panel is wired to the chip's only video output, where Android
+    // expects a monitor. It has no socket for a real one.
+    private static final String PANEL_AS_MONITOR = "Retroid Pocket Duo Lite";
+    // How long after the system took the panel away, or refused it, it is shown again, and
+    // how often in a row it may be refused.
     private static final long SHOW_AGAIN_MS = 250;
+    private static final int REFUSED_MAX = 40;
     // How long the focus may take from one of the app's two windows to the other.
     private static final long FOCUS_MOVES_MS = 200;
     // What nativeSecondAxes gets, in its order (second.rs).
@@ -62,6 +70,8 @@ final class SecondScreen implements DisplayManager.DisplayListener {
     private boolean activityFocus;
     private final Runnable focusLost;
     private Panel panel;
+    private int refused;
+    private final Runnable show = this::update;
     // The screen as native code last heard of it: width, height, dpi, refresh rate.
     private float[] told;
 
@@ -85,6 +95,16 @@ final class SecondScreen implements DisplayManager.DisplayListener {
     void setVisible(boolean visible) {
         this.visible = visible;
         update();
+    }
+
+    /**
+     * The activity came to the main screen from this one. Android 16 took the panel when
+     * it got here, without telling the app: the next is a new one.
+     */
+    void left() {
+        if (Build.VERSION.SDK_INT >= 36) {
+            takeAway();
+        }
     }
 
     /**
@@ -118,6 +138,7 @@ final class SecondScreen implements DisplayManager.DisplayListener {
 
     /** Looks for the screen again: it came or went, or the activity changed screens. */
     void look() {
+        refused = 0;
         report();
         update();
     }
@@ -125,6 +146,7 @@ final class SecondScreen implements DisplayManager.DisplayListener {
     /** The activity is going away. */
     void close() {
         manager.unregisterDisplayListener(this);
+        handler.removeCallbacks(show);
         open = false;
         update();
     }
@@ -146,18 +168,27 @@ final class SecondScreen implements DisplayManager.DisplayListener {
 
     /**
      * Whether {@code activity} is on the device's other screen instead of the main one,
-     * which cannot hold the second window.
+     * which cannot hold the second window. Its window knows best: Android 17 does not
+     * always tell the activity that it came back.
      */
     static boolean misplaced(Activity activity) {
-        Display own = activity.getWindowManager().getDefaultDisplay();
+        Display own = activity.getWindow().getDecorView().getDisplay();
+        if (own == null) {
+            own = activity.getWindowManager().getDefaultDisplay();
+        }
         return own.getDisplayId() != Display.DEFAULT_DISPLAY && second(activity, own);
     }
 
-    /** The other built-in screen; null when the device has none. */
+    /**
+     * The other built-in screen; null when the device has none, or the activity itself has
+     * to stay on it. On its way to the main one it counts as there.
+     */
     private Display find() {
-        int own = activity.getWindowManager().getDefaultDisplay().getDisplayId();
+        if (activity.keptOnSecondScreen()) {
+            return null;
+        }
         for (Display display : manager.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)) {
-            if (display.getDisplayId() != own && second(activity, display)) {
+            if (second(activity, display)) {
                 return display;
             }
         }
@@ -166,20 +197,29 @@ final class SecondScreen implements DisplayManager.DisplayListener {
 
     /**
      * Whether {@code display} is a second screen of the device itself, not a monitor or
-     * a cast: by Android's own list of them, or, before Android 16 has one, by its name,
-     * which the system gives every built-in panel alike. A debuggable build takes any (an
-     * emulator's simulated display), to work on this without the hardware.
+     * a cast: by Android's own list of them, or, before Android 16 has one, by its type,
+     * which apps may read though the SDK hides it. The name does not tell: AYN's Thor
+     * calls its lower screen Screen-2. A debuggable build takes any (an emulator's
+     * simulated display), to work on this without the hardware.
      */
     private static boolean second(Context context, Display display) {
+        if ((context.getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+            return true;
+        }
         DisplayManager manager = (DisplayManager) context.getSystemService(Context.DISPLAY_SERVICE);
         for (Display builtIn : manager.getDisplays(CATEGORY_BUILT_IN)) {
             if (builtIn.getDisplayId() == display.getDisplayId()) {
                 return true;
             }
         }
-        Display main = manager.getDisplay(Display.DEFAULT_DISPLAY);
-        return (main != null && main.getName().equals(display.getName()))
-                || (context.getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+        int type = 0;
+        try {
+            type = (Integer) Display.class.getMethod("getType").invoke(display);
+        } catch (ReflectiveOperationException e) {
+            Log.w(TAG, "cannot tell what display " + display.getDisplayId() + " is: " + e);
+        }
+        return type == TYPE_INTERNAL
+                || type <= TYPE_EXTERNAL && PANEL_AS_MONITOR.equals(Build.MODEL);
     }
 
     /** Tells native code of the screen when it changed. */
@@ -191,7 +231,7 @@ final class SecondScreen implements DisplayManager.DisplayListener {
             display.getRealMetrics(metrics);
             now[0] = metrics.widthPixels;
             now[1] = metrics.heightPixels;
-            now[2] = metrics.densityDpi;
+            now[2] = density(metrics);
             Display.Mode mode = display.getMode();
             for (Display.Mode other : display.getSupportedModes()) {
                 if (other.getPhysicalWidth() == mode.getPhysicalWidth()
@@ -208,18 +248,23 @@ final class SecondScreen implements DisplayManager.DisplayListener {
         }
     }
 
+    /**
+     * The density to draw at. Android gives a panel it takes for a monitor a television's,
+     * which leaves everything on it too small to read or touch: a shorter side of more
+     * than 600 dp makes it a tablet, which no handheld's second screen is.
+     */
+    private static int density(DisplayMetrics metrics) {
+        int side = Math.min(metrics.widthPixels, metrics.heightPixels);
+        return side * DisplayMetrics.DENSITY_DEFAULT / metrics.densityDpi > 600
+                ? side * DisplayMetrics.DENSITY_DEFAULT / 480 : metrics.densityDpi;
+    }
+
     /** Shows the panel where it belongs, or takes it away. */
     private void update() {
         Display display = open && visible ? find() : null;
         if (panel != null && (display == null
                 || panel.getDisplay().getDisplayId() != display.getDisplayId())) {
-            Panel old = panel;
-            boolean had = old.focus;
-            panel = null;
-            old.dismiss();
-            if (had) {
-                tellFocus();
-            }
+            takeAway();
         }
         if (panel == null && display != null) {
             Panel next = new Panel(display);
@@ -228,15 +273,40 @@ final class SecondScreen implements DisplayManager.DisplayListener {
                 if (panel == next) {
                     panel = null;
                     tellFocus();
-                    handler.postDelayed(this::update, SHOW_AGAIN_MS);
+                    showAgain();
                 }
             });
             try {
                 next.show();
                 panel = next;
+                refused = 0;
             } catch (WindowManager.InvalidDisplayException e) {
-                Log.w(TAG, "the second screen went away: " + e.getMessage());
+                // The screen went away, or the activity's task has not quite left it, which
+                // newer systems show no panel over.
+                Log.w(TAG, "the second screen took no panel: " + e.getMessage());
+                if (++refused < REFUSED_MAX) {
+                    showAgain();
+                }
             }
+        }
+    }
+
+    /** Shows the panel where it belongs in a moment. */
+    private void showAgain() {
+        handler.removeCallbacks(show);
+        handler.postDelayed(show, SHOW_AGAIN_MS);
+    }
+
+    private void takeAway() {
+        Panel old = panel;
+        if (old == null) {
+            return;
+        }
+        boolean had = old.focus;
+        panel = null;
+        old.dismiss();
+        if (had) {
+            tellFocus();
         }
     }
 

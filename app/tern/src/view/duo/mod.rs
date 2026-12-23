@@ -1952,7 +1952,7 @@ impl Script {
 				let on = on.is_none_or(OnOff::on);
 				app.duo.forced = on;
 				// The handheld is a touch client of another machine's agents.
-				super::phone::touch_first(app, on);
+				phone::touch_first(app, on);
 				app.render();
 			},
 		}
