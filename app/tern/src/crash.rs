@@ -19,8 +19,9 @@
 //! or freeze starts `tern crash-report send`, a detached sender that can
 //! upload even if the UI thread never runs again.
 //!
-//! Only shipped builds send, and only with Settings › Advanced › Send crash
-//! reports on ([`allowed`]); `TERN_CRASH_REPORTS=0` or `=1` overrides both.
+//! Only builds Tern's CI shipped send ([`shipped`]), and only with Settings ›
+//! Advanced › Send crash reports on ([`allowed`]); `TERN_CRASH_REPORTS=0` or
+//! `=1` overrides both.
 //! Reports are written either way: the logs folder shows them.
 
 use std::{
@@ -188,10 +189,17 @@ fn forced_here() -> Option<bool> {
 	forced(std::env::var(ENV).ok().as_deref())
 }
 
-/// Whether this Tern sends its reports: [`ENV`] when set, else a shipped
+/// Whether Tern's CI made this build: with the shipping profile, from a commit
+/// it named. A package somebody else made may hold any code, and keeps its
+/// reports.
+pub(crate) fn shipped() -> bool {
+	cfg!(stencil_shipping) && crate::commit().is_some()
+}
+
+/// Whether this Tern sends its reports: [`ENV`] when set, else a [`shipped`]
 /// build with Send crash reports on (read from `settings.json`).
 pub fn allowed() -> bool {
-	forced_here().unwrap_or_else(|| cfg!(stencil_shipping) && Settings::saved_crash_reports())
+	forced_here().unwrap_or_else(|| shipped() && Settings::saved_crash_reports())
 }
 
 /// Sends the pending reports shortly after a desktop window starts, once a
@@ -215,11 +223,11 @@ pub fn start(access: account::Access) {
 	}
 }
 
-/// A report was written: a shipped build, or one
+/// A report was written: a [`shipped`] build, or one
 /// [`ENV`] turns on, starts `tern crash-report send` detached, which reads
 /// the setting and sends.
 fn written(_report: &Path) {
-	if !forced_here().unwrap_or(cfg!(stencil_shipping)) {
+	if !forced_here().unwrap_or_else(shipped) {
 		return;
 	}
 	let Ok(exe) = std::env::current_exe() else {

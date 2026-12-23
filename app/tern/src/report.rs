@@ -212,9 +212,9 @@ enum Sent {
 }
 
 /// Whether this Tern sends its reports: [`ENV`] when set, else whether it
-/// is a shipped build.
+/// is a [shipped](crash::shipped) build.
 pub fn sends() -> bool {
-	crash::forced(std::env::var(ENV).ok().as_deref()).unwrap_or(cfg!(stencil_shipping))
+	crash::forced(std::env::var(ENV).ok().as_deref()).unwrap_or_else(crash::shipped)
 }
 
 /// The reports' folder (`None` without a logs folder).
