@@ -37,7 +37,10 @@
 //! `tern remote setup [user@]HOST` and the Add remote host dialog ([`Setup`])
 //! do all of that from the client over the system's `ssh`: install Tern in
 //! the user's home, start the user service (unless the system's runs), let
-//! this device's key in and pin the host key `ssh` brought back.
+//! this device's key in and pin the host key `ssh` brought back. A device
+//! with no `ssh` (a phone signed in to the user's tailnet) does the same over
+//! the tailnet's own SSH client ([`Setup::over`]), after asking Tern there
+//! whether it lets this device in already.
 //!
 //! Every login hears what the host's service is ([`Service`]: its version and
 //! build target). A window offers to update a host running an older Tern
@@ -189,7 +192,13 @@
 //!     ([`stencil_net::Interfaces`]) is identified by Tailscale's `LocalAPI`
 //!     `whois` ([`stencil_net::tailscale`]), e.g. `alice@github`. Never through
 //!     the relay, and never over Cloudflare Mesh, which says nothing of who
-//!     connects.
+//!     connects. A user's own service without `--access` also admits, while
+//!     Settings › Hosts › Let my Tailscale devices in
+//!     ([`crate::settings::Settings::tailscale_devices`], read at each login)
+//!     is on, a peer whose `whois` login is the login this machine's own node
+//!     belongs to, acting as that user. The same interface and relay checks
+//!     apply, a tagged node on either side never counts, and a failed lookup
+//!     admits nobody.
 //!
 //!   The policy then decides which local user that identity may act as.
 //!   The resulting [identity chain](super::identity) goes to the daemon,
@@ -240,7 +249,9 @@
 //!   symlinks below the home, so nothing can be swapped in between check and
 //!   read.
 //! - **Spoofed tailnet sources**: Tailscale identities count only when the
-//!   policy turns them on and the connection was addressed to this host's
+//!   policy turns them on (or, for a user's own service without `--access`, Let
+//!   my Tailscale devices in is on: then only the login of this machine's own,
+//!   untagged node counts) and the connection was addressed to this host's
 //!   tailnet address on the Tailscale interface — told by its name, or on macOS
 //!   by the tailnet IPv6 address it holds, not by being a `utun` with an
 //!   address in `100.64.0.0/10`: another VPN's (Cloudflare Mesh's) is one too,
@@ -395,8 +406,9 @@ mod rekey;
 mod relay;
 #[cfg(desktop)]
 mod serve;
-// Setting a host up runs the system's `ssh`; an iOS app has none.
-#[cfg(desktop)]
+// Setting a host up runs the system's `ssh` on a desktop, the tailnet's own
+// SSH client anywhere with sockets.
+#[cfg(native)]
 mod setup;
 // Connections the host makes for a client, over the link.
 #[cfg(native)]
@@ -433,8 +445,8 @@ pub use rekey::{rekey, rekey_settings};
 #[cfg(native)]
 #[doc(hidden)]
 pub use relay::use_relay;
-#[cfg(desktop)]
-pub use setup::{Setup, SetupDone, SetupEvent, SetupOptions, SetupStep};
+#[cfg(native)]
+pub use setup::{Over, Setup, SetupAsk, SetupDone, SetupEvent, SetupOptions, SetupStep};
 #[cfg(desktop)]
 pub use upgrade::{HostUpdate, UpdateEvent};
 
@@ -568,6 +580,42 @@ pub(super) fn ensure_sharing_on() -> Result<(), &'static str> {
 	)
 }
 
+/// Every address of this host's interfaces, by interface name: what
+/// [`from_tailnet`] reads. Empty when they cannot be listed.
+#[cfg(desktop)]
+fn addresses() -> Vec<(String, std::net::IpAddr)> {
+	stencil_os::net::addresses()
+		.unwrap_or_default()
+		.into_iter()
+		.map(|address| (address.interface, address.ip))
+		.collect()
+}
+
+/// Whether a connection from `remote` to this host's `local` address came in
+/// over the Tailscale interface from another device: from a tailnet address
+/// that is not one of this host's own, to an address the interfaces `listing`
+/// (read only when the rest holds) puts on Tailscale's interface. A tailnet
+/// source address alone proves nothing: it can be spoofed from anywhere,
+/// Cloudflare Mesh included. And a connection from this very machine (to its
+/// own tailnet address, from either of its families) is its own node's, whose
+/// `whois` is the machine's owner whoever opened it: any local account would
+/// act as the owner.
+#[cfg(desktop)]
+fn from_tailnet(
+	remote: std::net::IpAddr,
+	local: std::net::IpAddr,
+	listing: impl FnOnce() -> Vec<(String, std::net::IpAddr)>,
+) -> bool {
+	if !stencil_net::tailscale::is_tailnet(remote) {
+		return false;
+	}
+	let listed = listing();
+	let remote = remote.to_canonical();
+	!listed.iter().any(|(_, ip)| ip.to_canonical() == remote)
+		&& stencil_net::Interfaces::of(&listed).carrying(local)
+			== Some(stencil_net::Network::Tailscale)
+}
+
 /// The identity chain of the peer at `peer` whose connection reached this
 /// host's `local` address over Tailscale, when the access policy at
 /// `access` turns Tailscale on and lets the peer's login act as this
@@ -586,10 +634,7 @@ pub(super) fn tailnet_identity(
 	let (policy, _) = access::load(access)?;
 	// As for the network service: only when the policy turns Tailscale on
 	// and the connection came in over the Tailscale interface.
-	if !policy.tailscale()
-		|| !stencil_net::tailscale::is_tailnet(peer.ip())
-		|| stencil_net::Interfaces::current().carrying(local) != Some(stencil_net::Network::Tailscale)
-	{
+	if !policy.tailscale() || !from_tailnet(peer.ip(), local, addresses) {
 		return Err(String::from("not a Tailscale connection the policy lets in"));
 	}
 	let who = stencil_net::tailscale::whois(peer).map_err(|e| {

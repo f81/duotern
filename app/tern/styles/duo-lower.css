@@ -1,0 +1,1061 @@
+/* Two screens, the lower one (view/duo/lower.rs): a document of its own.
+   From the hinge down: the voice's lower half (.dl-wave), the agents and
+   the scenes beside them (.dl-strip), the pad (.dl-pad) and the buttons of
+   the moment (.dl-foot). Thumbs reach all of it: nothing to touch is under
+   44px.
+
+   The pad is the one raised surface; it holds a scene and, while a finger
+   on it is heard, a light in the live color under that finger (--dl-x,
+   --dl-y), swelling with the voice (--dl-disc, --dl-glow, all set by the
+   view). */
+
+@layer defaults;
+
+html,
+body {
+	height: 100%;
+	overflow: hidden;
+}
+
+@scope (.dl) {
+	:scope {
+		position: relative;
+		width: 100%;
+		height: 100%;
+		background: var(--bg-2);
+		color: var(--t1);
+		font-family: var(--sans);
+		user-select: none;
+		touch-action: none;
+	}
+	.dl-in {
+		zoom: var(--tn-zoom, 1);
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+		height: calc(100vh / var(--tn-zoom, 1));
+		padding: 12px;
+	}
+	button,
+	.dl-key,
+	.dl-word {
+		border: 0;
+		font: inherit;
+		color: inherit;
+		background: none;
+		cursor: default;
+		outline: none;
+	}
+
+	/* ---------- the voice along the hinge, its lower half */
+	.dl-wave {
+		position: absolute;
+		top: 0;
+		left: 0;
+		right: 0;
+		z-index: 2;
+		height: 28px;
+		color: var(--live);
+		opacity: 0;
+		pointer-events: none;
+		transition: opacity 0.3s var(--ease);
+		.dl:is([data-stage='opening'], [data-stage='held'], [data-stage='locked']) & {
+			opacity: 1;
+		}
+	}
+
+	/* ---------- the agents, and the scenes beside them */
+	.dl-strip {
+		flex: none;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		height: 48px;
+		transition: opacity 0.2s var(--ease);
+		/* while something is said it stands back */
+		.dl:is([data-stage='held'], [data-stage='opening'], [data-stage='settling']) & {
+			opacity: 0.35;
+		}
+	}
+	.dl-chips {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		gap: 4px;
+		padding-right: 20px;
+		overflow-x: auto;
+		scrollbar-width: none;
+		touch-action: pan-x;
+		/* the row goes on past its end */
+		mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
+	}
+	.dl-chip {
+		flex: none;
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		height: 48px;
+		max-width: 148px;
+		padding: 0 14px 0 8px;
+		border-radius: 12px;
+		color: var(--t2);
+		font-size: 14px;
+		font-weight: 500;
+		line-height: 1;
+		transition:
+			background-color 0.2s var(--ease),
+			color 0.2s var(--ease);
+		.tn-dk {
+			--dk: 34px;
+			display: block;
+		}
+		&.on {
+			color: var(--t1);
+			background: var(--sel-bg);
+			box-shadow: var(--sel-shadow);
+		}
+		&:active:not(.on) {
+			background: var(--fill-2);
+			transition: none;
+		}
+	}
+	.dl-chip-n {
+		min-width: 0;
+		overflow-x: clip;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		text-box: trim-both cap alphabetic;
+	}
+	.dl-tools {
+		flex: none;
+		display: flex;
+		gap: 2px;
+	}
+	.dl-tool {
+		display: grid;
+		place-items: center;
+		width: 48px;
+		height: 48px;
+		border-radius: 12px;
+		color: var(--t2);
+		transition: background-color 0.2s var(--ease);
+		.ico {
+			width: 20px;
+			height: 20px;
+		}
+		&.on {
+			color: var(--t1);
+			background: var(--fill-3);
+		}
+		&:active {
+			background: var(--fill-3);
+			transition: none;
+		}
+		&:disabled {
+			color: var(--t4);
+		}
+	}
+
+	/* how they all stand, beside Carly on the board */
+	.dl-sum {
+		align-self: center;
+		min-width: 0;
+		padding: 0 10px;
+		overflow-x: clip;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		color: var(--t3);
+		font-size: 14px;
+		line-height: 1;
+		text-box: trim-both cap alphabetic;
+	}
+
+	/* ---------- the pad */
+	.dl-pads {
+		position: relative;
+		flex: 1;
+		min-height: 0;
+		display: flex;
+	}
+	/* what just happened, over a pad that does not say it itself */
+	.dl-note {
+		position: absolute;
+		left: 50%;
+		bottom: 14px;
+		translate: -50% 0;
+		max-width: calc(100% - 40px);
+		padding: 13px 16px;
+		border-radius: 12px;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		background: var(--pop-fill);
+		backdrop-filter: var(--pop-filter);
+		box-shadow: var(--pop-shadow);
+		color: var(--t1);
+		font-size: 15px;
+		line-height: 1;
+		text-box: trim-both cap alphabetic;
+		pointer-events: none;
+		animation: dlNote 0.32s var(--spring-snap);
+		&.bad {
+			color: var(--bad-ink);
+		}
+	}
+	.dl-pad {
+		position: relative;
+		flex: 1;
+		min-width: 0;
+		border-radius: 20px;
+		background: var(--bg-3);
+		box-shadow: var(--card-shadow);
+		overflow: hidden;
+	}
+	.dl-mid {
+		position: absolute;
+		inset: 0;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		gap: 14px;
+		padding: 0 40px;
+		text-align: center;
+		pointer-events: none;
+	}
+	.dl-disc {
+		display: grid;
+		place-items: center;
+		width: 72px;
+		height: 72px;
+		margin-bottom: 4px;
+		border-radius: 50%;
+		color: var(--t2);
+		background: var(--fill-2);
+		transition:
+			color 0.2s var(--ease),
+			background-color 0.2s var(--ease),
+			scale 0.3s var(--spring-snap);
+		.ico {
+			width: 30px;
+			height: 30px;
+		}
+		.dl:is([data-stage='opening'], [data-stage='held'], [data-stage='locked']) & {
+			color: #fff;
+			background: var(--live-fill);
+			scale: var(--dl-disc, 1);
+		}
+	}
+	.dl-lead {
+		color: var(--t1);
+		font-size: 22px;
+		font-weight: 600;
+		letter-spacing: -0.01em;
+		line-height: 28px;
+		text-wrap: balance;
+		.bad & {
+			color: var(--bad-ink);
+		}
+	}
+	.dl-sub {
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		overflow: hidden;
+		max-width: 460px;
+		color: var(--t2);
+		font-size: 15px;
+		line-height: 21px;
+		text-wrap: balance;
+		&:empty {
+			display: none;
+		}
+	}
+	.dl-go {
+		margin-top: 6px;
+		height: 52px;
+		padding: 0 24px;
+		border-radius: 12px;
+		color: #fff;
+		background: var(--accent-fill);
+		font-size: 16px;
+		font-weight: 600;
+		pointer-events: auto;
+		&:active {
+			background: var(--accent-fill-press);
+		}
+	}
+
+	/* the whole pad talks: it dips under the finger, whose place glows */
+	.dl-talk {
+		transition: background-color 0.25s var(--ease);
+		.touched & {
+			background: var(--bg-4);
+		}
+	}
+	.dl-halo {
+		position: absolute;
+		left: var(--dl-x, 50%);
+		top: var(--dl-y, 0px);
+		width: 360px;
+		height: 360px;
+		margin: -180px 0 0 -180px;
+		border-radius: 50%;
+		background: radial-gradient(closest-side, var(--live-ring), transparent);
+		opacity: 0;
+		scale: var(--dl-glow, 0.8);
+		pointer-events: none;
+		transition:
+			opacity 0.25s var(--ease),
+			scale 0.12s linear;
+		.touched & {
+			opacity: 0.6;
+		}
+		.drops & {
+			opacity: 0.1;
+		}
+	}
+
+	/* where the finger can go from here, said only while one is down */
+	.dl-slides {
+		position: absolute;
+		inset: 0;
+		opacity: 0;
+		pointer-events: none;
+		transition: opacity 0.2s var(--ease);
+		.touched & {
+			opacity: 1;
+		}
+	}
+	.dl-slide {
+		position: absolute;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		color: var(--t3);
+		font-size: 14px;
+		line-height: 18px;
+		text-wrap: balance;
+		transition: color 0.15s var(--ease);
+		.ico {
+			flex: none;
+			width: 16px;
+			height: 16px;
+		}
+		&.up {
+			top: 20px;
+			left: 0;
+			right: 0;
+			justify-content: center;
+		}
+		&.left {
+			left: 24px;
+			top: 50%;
+			/* clear of the disc at its loudest */
+			max-width: calc(50% - 90px);
+			translate: 0 -50%;
+		}
+		.drops &.left {
+			color: var(--bad-ink);
+		}
+		.drops &.up {
+			opacity: 0;
+		}
+	}
+
+	/* ---------- a question and its answers, which share the rest of the pad */
+	.dl-ask {
+		display: flex;
+		flex-direction: column;
+	}
+	.dl-q {
+		flex: none;
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		padding: 16px 20px;
+		&.paged {
+			padding-left: 8px;
+		}
+	}
+	.dl-q-b {
+		flex: none;
+		display: grid;
+		place-items: center;
+		width: 44px;
+		height: 44px;
+		border-radius: 12px;
+		color: var(--t2);
+		.ico {
+			width: 20px;
+			height: 20px;
+		}
+		&:active {
+			background: var(--fill-2);
+		}
+	}
+	.dl-q-x {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+	}
+	.dl-q-n {
+		flex: none;
+		color: var(--t3);
+		font-size: 14px;
+		font-variant-numeric: tabular-nums;
+		line-height: 1;
+		&:empty {
+			display: none;
+		}
+	}
+	.dl-q-t {
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 3;
+		overflow: hidden;
+		font-size: 19px;
+		font-weight: 600;
+		letter-spacing: -0.01em;
+		line-height: 25px;
+		text-wrap: pretty;
+	}
+	.dl-q-c {
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 3;
+		overflow: hidden;
+		overflow-wrap: anywhere;
+		font-family: var(--mono);
+		font-size: 15px;
+		line-height: 22px;
+	}
+	.dl-q-d {
+		color: var(--t2);
+		font-size: 14px;
+		line-height: 20px;
+		white-space: pre-line;
+		overflow-wrap: anywhere;
+	}
+	.dl-rows {
+		flex: 1;
+		min-height: 0;
+		display: flex;
+		flex-direction: column;
+		overflow-y: auto;
+		scrollbar-width: none;
+		touch-action: pan-y;
+	}
+	.dl-part {
+		flex: 1 0 50px;
+		display: flex;
+		border-top: 1px solid var(--l1);
+		&.cap {
+			flex: none;
+			padding: 14px 20px 6px;
+			& + .dl-part {
+				border-top: 0;
+			}
+		}
+		&:has(> .dl-says) {
+			flex: 2 0 132px;
+		}
+	}
+	.dl-row {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		align-items: center;
+		gap: 14px;
+		padding: 8px 20px;
+		text-align: left;
+		font-size: 17px;
+		line-height: 22px;
+		transition: background-color 0.2s var(--ease);
+		.few & {
+			font-size: 20px;
+			line-height: 26px;
+		}
+		&.lead {
+			font-weight: 600;
+		}
+		&.cur {
+			background: var(--row-cur);
+		}
+		&:active {
+			background: var(--row-press);
+			transition: none;
+		}
+	}
+	.dl-row > .ico {
+		flex: none;
+		width: 18px;
+		height: 18px;
+		color: var(--t3);
+	}
+	.dl-row-x {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+	}
+	.dl-row-d {
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		overflow: hidden;
+		color: var(--t3);
+		font-size: 14px;
+		font-weight: 400;
+		line-height: 19px;
+		&:empty {
+			display: none;
+		}
+	}
+	/* picked, where the answer stays on the page */
+	.dl-mark {
+		flex: none;
+		display: grid;
+		place-items: center;
+		width: 24px;
+		height: 24px;
+		border-radius: 50%;
+		color: transparent;
+		box-shadow: inset 0 0 0 1.5px var(--t4);
+		&.many {
+			border-radius: 7px;
+		}
+		&.on {
+			color: var(--bg-3);
+			background: var(--t1);
+			box-shadow: none;
+		}
+		.ico {
+			width: 14px;
+			height: 14px;
+			stroke-width: 2.4;
+		}
+	}
+	/* where the answer is one's own words: held, it listens */
+	.dl-says {
+		position: relative;
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		.dl-mid {
+			gap: 10px;
+		}
+		.dl-disc {
+			width: 56px;
+			height: 56px;
+			margin-bottom: 0;
+			.ico {
+				width: 24px;
+				height: 24px;
+			}
+		}
+		.dl-lead {
+			display: -webkit-box;
+			-webkit-box-orient: vertical;
+			-webkit-line-clamp: 3;
+			overflow: hidden;
+			font-size: 18px;
+			font-weight: 500;
+			line-height: 24px;
+		}
+		.dl-slide.up {
+			display: none;
+		}
+	}
+	/* the controller's own button for it, once one is in use */
+	.dl-letter {
+		flex: none;
+		color: var(--t3);
+		font-size: 15px;
+		font-weight: 600;
+		line-height: 1;
+		text-box: trim-both cap alphabetic;
+		.dl:not(.letters) .dl-row & {
+			display: none;
+		}
+		.lead & {
+			color: inherit;
+			opacity: 0.7;
+		}
+	}
+
+	/* ---------- beside a page that has the words: a glyph, and a line at
+	   most */
+	.dl-lone {
+		/* a ring runs round the glyph while something does */
+		.dl-disc {
+			position: relative;
+		}
+		&.busy .dl-disc::after {
+			content: '';
+			position: absolute;
+			inset: -8px;
+			border-radius: 50%;
+			border: 2px solid var(--l3);
+			border-top-color: var(--t3);
+			animation: dlSpin 1.4s linear infinite;
+		}
+		&.fail .dl-disc {
+			color: var(--bad-ink);
+			background: var(--bad-tint);
+		}
+	}
+	/* more rows than fit: the last one showing is cut in half, which says so
+	   (five and a half to the list's height) */
+	.dl-ask.long {
+		.dl-part.row {
+			flex: 0 0 18.18%;
+			min-height: 44px;
+		}
+		.dl-row-d {
+			-webkit-line-clamp: 1;
+		}
+	}
+	.dl-tn {
+		/* a few computers are a list under their title, not bands of the card */
+		.dl-part {
+			max-height: 88px;
+		}
+		&.few .dl-part:last-child {
+			border-bottom: 1px solid var(--l1);
+		}
+		.dl-row > .ico {
+			width: 22px;
+			height: 22px;
+		}
+		.dl-row.dim {
+			color: var(--t3);
+		}
+		.dl-row-l {
+			display: -webkit-box;
+			-webkit-box-orient: vertical;
+			-webkit-line-clamp: 2;
+			overflow: hidden;
+			overflow-wrap: anywhere;
+		}
+	}
+
+	/* ---------- the board: every agent a key, where its tile hangs above */
+	.dl-board {
+		position: absolute;
+		/* the last keys' lines fall past the pad's edge */
+		inset: 0 -1px -1px 0;
+		display: grid;
+		grid-template-columns: repeat(var(--dl-cols), minmax(0, 1fr));
+		grid-auto-rows: minmax(0, 1fr);
+	}
+	.dl-key {
+		position: relative;
+		overflow: hidden;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		gap: 10px;
+		min-width: 0;
+		padding: 0 10px;
+		border: solid var(--l1);
+		border-width: 0 1px 1px 0;
+		line-height: 1;
+		transition: background-color 0.2s var(--ease);
+		.tn-dk {
+			--dk: 48px;
+			display: block;
+		}
+		&.cur {
+			background: var(--sel-bg);
+		}
+		&:active {
+			background: var(--bg-5);
+			transition: none;
+		}
+		/* it hears what is said: the light under the finger, one a key */
+		&::before {
+			content: '';
+			position: absolute;
+			inset: 0;
+			background: radial-gradient(farthest-side, var(--live-ring), transparent);
+			opacity: 0;
+			scale: var(--dl-glow, 0.8);
+			pointer-events: none;
+			transition:
+				opacity 0.2s var(--ease),
+				scale 0.12s linear;
+		}
+		&.hears::before {
+			opacity: 0.7;
+		}
+		> span {
+			position: relative;
+		}
+	}
+	.dl-key-n {
+		max-width: 100%;
+		overflow-x: clip;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-size: 16px;
+		font-weight: 600;
+		text-box: trim-both cap alphabetic;
+	}
+	.dl-key-s {
+		color: var(--t3);
+		font-size: 13px;
+		text-box: trim-both cap alphabetic;
+		.dl-key[data-group='waiting'] & {
+			color: var(--warn-ink);
+		}
+		.dl-key[data-group='failed'] & {
+			color: var(--bad-ink);
+		}
+	}
+
+	/* ---------- the changes: a track a file, the view a lens on them */
+	.dl-map {
+		display: flex;
+		flex-direction: column;
+		padding: 6px 0;
+		overflow-y: auto;
+		scrollbar-width: none;
+		touch-action: pan-y;
+	}
+	.dl-file {
+		flex: none;
+		padding: 12px 20px;
+	}
+	.dl-file-h {
+		display: flex;
+		align-items: baseline;
+		gap: 8px;
+		margin-bottom: 10px;
+		font-size: 14px;
+		line-height: 18px;
+		white-space: nowrap;
+	}
+	.dl-file-n {
+		flex: none;
+		max-width: 60%;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		color: var(--t2);
+		font-weight: 500;
+		.on & {
+			color: var(--t1);
+			font-weight: 600;
+		}
+	}
+	.dl-file-p {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		color: var(--t3);
+		font-size: 13px;
+	}
+	.dl-add,
+	.dl-del {
+		flex: none;
+		font-size: 13px;
+		font-variant-numeric: tabular-nums;
+	}
+	.dl-add {
+		color: var(--ok-ink);
+	}
+	.dl-del {
+		color: var(--bad-ink);
+	}
+	.dl-track {
+		position: relative;
+		width: calc(100% * var(--dl-long, 1));
+		height: 28px;
+		touch-action: pan-y;
+		/* a thumb is wider than the track is tall */
+		&::before {
+			content: '';
+			position: absolute;
+			inset: -8px 0;
+		}
+	}
+	.dl-runs {
+		position: absolute;
+		inset: 0;
+		display: flex;
+		border-radius: 6px;
+		overflow: hidden;
+		pointer-events: none;
+		i {
+			flex-basis: 0;
+			min-width: 1px;
+			background: var(--fill-2);
+		}
+		.a {
+			background: var(--ok);
+		}
+		.d {
+			background: var(--bad);
+		}
+		.g {
+			background: var(--fill-1);
+		}
+	}
+	.dl-lens {
+		position: absolute;
+		top: -5px;
+		bottom: -5px;
+		left: calc(100% * var(--dl-from));
+		width: max(20px, calc(100% * (var(--dl-to) - var(--dl-from))));
+		border-radius: 8px;
+		background: var(--fill-3);
+		box-shadow: inset 0 0 0 2px var(--t2);
+		pointer-events: none;
+	}
+
+	/* ---------- a new agent's folder */
+	.dl-new {
+		display: flex;
+		flex-direction: column;
+		gap: 14px;
+		padding: 18px 20px;
+	}
+	.dl-cap {
+		flex: none;
+		color: var(--t3);
+		font-size: 14px;
+		line-height: 1;
+	}
+	.dl-folders {
+		flex: 1;
+		min-height: 0;
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		grid-auto-rows: minmax(64px, 1fr);
+		gap: 8px;
+		overflow-y: auto;
+		scrollbar-width: none;
+		touch-action: pan-y;
+	}
+	.dl-folder {
+		display: grid;
+		grid-template-columns: 20px minmax(0, 1fr);
+		align-content: center;
+		align-items: center;
+		column-gap: 12px;
+		row-gap: 4px;
+		max-height: 88px;
+		padding: 0 14px;
+		border-radius: 12px;
+		text-align: left;
+		transition: background-color 0.2s var(--ease);
+		.ico {
+			width: 20px;
+			height: 20px;
+			color: var(--t3);
+		}
+		&.on {
+			background: var(--sel-bg);
+			box-shadow: var(--sel-shadow);
+			.ico {
+				color: var(--t1);
+			}
+		}
+		&:active:not(.on) {
+			background: var(--fill-2);
+			transition: none;
+		}
+	}
+	.dl-folder-n {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-size: 16px;
+		font-weight: 600;
+		line-height: 20px;
+	}
+	.dl-folder-p {
+		grid-column: 2;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		color: var(--t3);
+		font-size: 13px;
+		line-height: 17px;
+	}
+
+	/* ---------- a message taken back, word by word */
+	.dl-draft {
+		display: flex;
+		flex-direction: column;
+		overflow-y: auto;
+		scrollbar-width: none;
+		touch-action: pan-y;
+		> .dl-cap {
+			padding: 18px 20px 0;
+		}
+	}
+	.dl-words {
+		flex: 1 0 auto;
+		display: flex;
+		flex-wrap: wrap;
+		align-content: center;
+		justify-content: center;
+		gap: 4px 2px;
+		padding: 16px 18px;
+		animation: dlFall 0.36s var(--out);
+	}
+	.dl-word {
+		padding: 10px 8px;
+		border-radius: 8px;
+		font-size: 22px;
+		font-weight: 500;
+		letter-spacing: -0.01em;
+		line-height: 26px;
+		transition: background-color 0.15s var(--ease);
+		&:active {
+			background: var(--fill-2);
+			transition: none;
+		}
+		&.on {
+			color: var(--bg-3);
+			background: var(--t1);
+		}
+		&.live {
+			color: var(--live-ink);
+		}
+	}
+	.dl-others {
+		flex: none;
+		display: flex;
+		flex-direction: column;
+		padding-bottom: 6px;
+		border-top: 1px solid var(--l1);
+		.dl-cap {
+			padding: 14px 20px 6px;
+		}
+	}
+	.dl-other {
+		min-height: 48px;
+		padding: 8px 20px;
+		text-align: left;
+		color: var(--t2);
+		font-size: 16px;
+		line-height: 22px;
+		&:active {
+			background: var(--row-press);
+		}
+	}
+
+	/* ---------- the buttons of the moment */
+	.dl-foot {
+		flex: none;
+		display: flex;
+		gap: 8px;
+	}
+	.dl-btn {
+		position: relative;
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: 10px;
+		height: 60px;
+		padding: 0 14px;
+		border-radius: 14px;
+		overflow: hidden;
+		background: var(--fill-2);
+		font-size: 16px;
+		font-weight: 500;
+		line-height: 1;
+		transition:
+			background-color 0.2s var(--ease),
+			opacity 0.2s var(--ease);
+		.ico {
+			position: relative;
+			flex: none;
+			width: 18px;
+			height: 18px;
+		}
+		.dl-letter {
+			position: relative;
+		}
+		&:active {
+			background: var(--fill-4);
+			transition: opacity 0.2s var(--ease);
+		}
+		&.talks {
+			flex: 1.6;
+		}
+		&.lead {
+			color: #fff;
+			background: var(--accent-fill);
+			font-weight: 600;
+			&:active {
+				background: var(--accent-fill-press);
+			}
+		}
+		/* the one that talks is live, whatever holds it, and the others wait */
+		.dl:is([data-stage='opening'], [data-stage='held']) & {
+			opacity: 0.35;
+		}
+		.dl:not([data-scene='board']):is([data-stage='opening'], [data-stage='held']) &.talks,
+		.dl.touched:is([data-stage='opening'], [data-stage='held']) &.talks:active {
+			opacity: 1;
+			color: #fff;
+			background: var(--live-fill);
+		}
+	}
+	.dl-btn-l {
+		position: relative;
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		min-width: 0;
+		overflow: hidden;
+		line-height: 20px;
+		text-align: center;
+		text-wrap: balance;
+		/* wrapped, it stays beside its icon */
+		.ico + & {
+			text-align: start;
+		}
+	}
+	/* how long is left (voice.rs LEAVE_MS) */
+	.dl-drain {
+		position: absolute;
+		inset: 0;
+		background: var(--fill-3);
+		transform-origin: 0 50%;
+		animation: dlDrain 1200ms linear both;
+	}
+}
+
+@keyframes dlDrain {
+	to {
+		transform: scaleX(0);
+	}
+}
+@keyframes dlSpin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+@keyframes dlNote {
+	from {
+		opacity: 0;
+		transform: translateY(12px) scale(0.96);
+	}
+}
+@keyframes dlFall {
+	from {
+		opacity: 0;
+		transform: translateY(-40px);
+	}
+}

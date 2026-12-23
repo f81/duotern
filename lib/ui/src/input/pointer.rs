@@ -125,6 +125,7 @@ pub(super) fn down(doc: &mut Document, hit: Option<NodeId>, mut p: PointerInput)
 	}
 	let touch = p.touch();
 	doc.input.aim = None;
+	doc.input.raising = false;
 	let mut ran = if touch {
 		false
 	} else {

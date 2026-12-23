@@ -1062,6 +1062,9 @@ pub struct InputState {
 	pub(crate) end_composition: bool,
 	/// A finger or pen tapped (its press clicked; [`HostRequest::Tapped`]).
 	pub(crate) tapped: Option<PointerType>,
+	/// The app asked for the software keyboard, which waits for the focused
+	/// field's caret ([`Document::raise_keyboard`]).
+	pub(crate) raising: bool,
 	/// The edit menu to show ([`Document::show_edit_menu`];
 	/// [`HostRequest::EditMenu`]).
 	pub(crate) edit_menu: Option<EditMenu>,
@@ -1274,6 +1277,10 @@ impl InputState {
 		}
 		if let Some(kind) = self.tapped.take() {
 			out.push(HostRequest::Tapped(kind));
+		}
+		if self.raising && self.focused.is_some() && self.caret.is_some() {
+			self.raising = false;
+			out.push(HostRequest::Tapped(PointerType::Touch));
 		}
 		match std::mem::take(&mut self.loupe) {
 			Loupe::Unchanged => {},

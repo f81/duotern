@@ -69,7 +69,7 @@ use stencil_ui::{
 use stencil_window::grammar::Grammar;
 use tern_icons::Icon;
 
-pub use self::card::{Act, Choice};
+pub use self::card::{Act, Choice, answers};
 use self::card::{CardNodes, Face, Primary};
 use super::{
 	Tern, banners,

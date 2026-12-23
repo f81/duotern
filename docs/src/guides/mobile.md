@@ -47,6 +47,80 @@ your `authorized_keys`, so later connections need no code.
 On the phone's first screen, **Add a host by address** connects to a host
 you name instead of scanning a code.
 
+## Signing in to Tailscale
+
+On Android, Tern can join your tailnet itself: without a pairing code,
+without the Tailscale app on the device, and without touching what your
+other apps send where.
+
+1. Choose **Sign in to Tailscale** on the first screen, or under **Hosts**.
+2. Sign in in the browser, or on a two-screen handheld scan the code with
+   your phone. The device joins your tailnet under its own name.
+3. Pick a computer. If Tern there lets the device in, you are connected.
+   Otherwise Tern logs in over SSH through the tailnet, installs itself in
+   your home folder if it isn't there, and starts its service.
+
+What a computer needs for that:
+
+| Computer | What lets you in |
+| --- | --- |
+| Tern runs there, with **Settings › Hosts › Let my Tailscale devices in** on | The same Tailscale account on both. SSH isn't used. |
+| Linux with Tailscale SSH (`tailscale set --ssh`) | Your tailnet's rules. Where they ask for a check, confirm it in the browser or with the code. |
+| An SSH server (on a Mac, **Remote Login** in System Settings › General › Sharing) | Your password there, once. Tern doesn't keep it. |
+
+The connection then runs through your tailnet, and through Stencil's relay
+when the tailnet can't be reached. **Hosts** lists the tailnets you are
+signed in to: sign out of one there, or sign in to another.
+
+## Handhelds with two screens
+
+On an Android handheld with two screens, such as the Retroid Duo Lite, the
+upper screen shows what your agents do and the lower one is for talking to
+them. Nothing needs typing.
+
+| On the lower screen | On the upper screen |
+| --- | --- |
+| **Talk.** Hold the pad, L2 or R2, speak, and let go. | The agent's chat, and your words as they are heard. |
+| **Board.** Every agent is a key: tap one to show it, hold it to talk to it, slide on to others to tell them the same. | Every agent as a tile: what it does or waits for. |
+| **Changes.** The files an agent changed as strips to run a finger along, and buttons to talk about the place shown. | The diff at that place. |
+| **Answer.** An approval, a question or a plan as rows to tap or say. | The question in its chat. |
+
+What you say goes out a second after you let go; until then **Take back**
+(B) keeps it. A message taken back waits as a draft: tap a word to say it
+again, or pick what else it may have been. Slide up while you hold to keep
+listening without holding, or press briefly; slide left to drop what you
+said.
+
+A question takes a spoken answer: "yes", "always", "no", "skip", an option
+by its name or number, "one and three". Anything more goes to the agent in
+your words, and the pad says which it will be before it is sent. An answer
+only goes to the question you said it to: if that is gone by then, your
+words wait as a draft. These answers are understood in English; what you say
+to an agent can be in any language the recognizer knows.
+
+When your computer stops answering, both screens say so, and what you say
+waits as a draft until it is back. After half a minute the lower screen
+offers **Retry now**, your other computers, or adding one.
+
+| Control | Does |
+| --- | --- |
+| L2, R2 | Talk while held; a brief press listens until the next |
+| A, B, X, Y | The button with that letter on the lower screen |
+| L1, R1 | Board, Talk, Changes |
+| Select | To the board and back |
+| Start | New agent |
+| Directional pad | Moves on the lower screen, past the last answer to **Submit**; left and right change the agent |
+| Sticks | Scroll the upper screen |
+
+Speech is turned into text by the recognizer app of the device, which may
+use its maker's servers. Some handhelds come without one: Tern then links to
+Speech Recognition & Synthesis by Google in the Play Store, and says so when
+it or Tern still lacks the microphone permission. Tern listens only while
+you talk.
+
+**Settings › Agents › Two screens** turns this off, so that Tern keeps to
+one screen, and chooses whether letting go sends or waits for **Send**.
+
 ## Notifications and the Live Activity
 
 A paired computer reaches the phone while Tern is closed there:

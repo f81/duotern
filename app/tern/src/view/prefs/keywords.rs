@@ -36,6 +36,31 @@ pub(super) fn tag(doc: &mut Document, prefs: prefs::Prefs) {
 			stencil_i18n::tr!("prefs.git.editor"),
 			"external editor vscode visual studio code cursor sublime zed vim ide open in",
 		),
+		(
+			stencil_i18n::tr!("duo.prefs.both_screens"),
+			"dual two second lower screen display handheld controller retroid duo",
+		),
+		(
+			stencil_i18n::tr!("duo.prefs.talk_sends"),
+			"speech voice dictation microphone talk speak hold release trigger",
+		),
+		(
+			stencil_i18n::tr!("prefs.hosts.tailscale_devices"),
+			"tailscale tailnet phone android pairing link pair connect login account sign in",
+		),
+		(
+			stencil_i18n::tr!("tailnet.sign_in"),
+			"tailscale tailnet vpn account login sign in sign out computers machines ssh android \
+			 phone tablet",
+		),
+		(
+			stencil_i18n::tr!("tailnet.another"),
+			"tailscale tailnet vpn account second another login sign in computers machines",
+		),
+		(
+			stencil_i18n::tr!("prefs.hosts.tailscale_add"),
+			"tailscale tailnet vpn ssh machines computers host server connect pick choose",
+		),
 		(stencil_i18n::tr!("prefs.agents.fold_work"), "tool calls work worked expand collapse steps"),
 		(stencil_i18n::tr!("prefs.agents.fold_finished"), "done settled hide steps collapse"),
 		(stencil_i18n::tr!("prefs.agents.fold_thinking"), "thoughts expand reasoning collapse"),

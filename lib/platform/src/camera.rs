@@ -8,13 +8,23 @@
 //! too slow for are skipped, never queued. Dropping the [`Camera`] stops it.
 //!
 //! Android (`camera2`) and iOS (`AVFoundation`) ask the user first
-//! ([`access`], [`request_access`]). Elsewhere [`SUPPORTED`] is false and
+//! ([`access`], [`request_access`]). Elsewhere [`present`] is false and
 //! [`open`] fails with [`CameraError::Unsupported`].
 
 use std::fmt;
 
-/// Whether this target has a camera [`open`] can start.
-pub const SUPPORTED: bool = cfg!(not(hosts));
+/// Whether this device has a camera [`open`] can start.
+#[cfg(not(target_os = "android"))]
+pub const fn present() -> bool {
+	cfg!(not(hosts))
+}
+
+/// Whether this device has a camera [`open`] can start: a TV or a game
+/// handheld may have none.
+#[cfg(target_os = "android")]
+pub fn present() -> bool {
+	imp::present()
+}
 
 /// The frames [`open`] hands over: which part of the picture, how large and
 /// in which pixel formats. Read once, when the camera opens.
@@ -69,7 +79,7 @@ pub type Sink = Box<dyn FnMut(Frame) + Send>;
 /// Why the camera did not start.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CameraError {
-	/// This target has no camera support ([`SUPPORTED`]).
+	/// This target has no camera support ([`present`]).
 	Unsupported,
 	/// The user has not let the app use the camera ([`access`]).
 	Denied,

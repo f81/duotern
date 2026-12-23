@@ -10,7 +10,8 @@
 //! its link ([`Link`]) as a QR code: dark modules on a white card with a
 //! quiet zone in both themes (phones read no inverted codes), drawn by a
 //! painter on whole device pixels. Under it the host's name and a
-//! countdown to the code's expiry; New code replaces it (the old one is
+//! countdown to the code's expiry; Copy link hands the same link to a
+//! device without a camera, New code replaces it (the old one is
 //! withdrawn), Close or Esc withdraws it. Every second while it shows, the
 //! sheet looks at the offers file: once the phone used the code, the sheet
 //! turns into "Connected" with a check and closes a beat later.
@@ -25,11 +26,15 @@ use flume::Receiver;
 use stencil_encoding::base64::{Engine as _, URL_SAFE_NO_PAD};
 use stencil_harness::{CommandError, Settle};
 use stencil_kit::{Dialog, DialogHandle, DialogSize, Kbd};
-use stencil_ui::{Key, NodeId, PaintCx, Painted, color::Rgba, gfx, ui};
+use stencil_ui::{Key, NodeId, ui};
 use stencil_window::grammar::Grammar;
 use tern_icons::Icon;
 
-use super::super::{Tern, defer, hosts, palette, services::Capability};
+use super::super::{
+	Tern, defer, hosts, palette,
+	qr::{Qr, QrPaint},
+	services::Capability,
+};
 use crate::daemon::remote::pair::{self, LIFETIME, Link, SECRET_LEN};
 
 const PAIR: stencil_ui::Sheet = stencil_ui::sheet!("../../../styles/pair.css");
@@ -106,39 +111,6 @@ struct Code {
 	qr:      Arc<Qr>,
 }
 
-/// A QR code's modules.
-struct Qr {
-	/// Modules a side.
-	size: usize,
-	/// Dark modules, row by row.
-	dark: Vec<bool>,
-}
-
-impl Qr {
-	/// `text` as a QR code (medium error correction).
-	fn encode(text: &str) -> Result<Self, String> {
-		let code =
-			qrcodegen::QrCode::encode_text(text, qrcodegen::QrCodeEcc::Medium).map_err(|e| {
-				stencil_i18n::tr!(
-					"files_carly.pair_sheet.the_code_does_not_fit_a_qr_code_error",
-					error = format!("{e:?}")
-				)
-			})?;
-		let side = code.size();
-		let size = usize::try_from(side).map_err(|e| e.to_string())?;
-		let dark = (0..side)
-			.flat_map(|y| (0..side).map(move |x| (x, y)))
-			.map(|(x, y)| code.get_module(x, y))
-			.collect();
-		Ok(Self { size, dark })
-	}
-
-	/// Whether the module at column `x`, row `y` is dark.
-	fn at(&self, x: usize, y: usize) -> bool {
-		self.dark[y * self.size + x]
-	}
-}
-
 /// What a worker made of a request.
 enum Prepared {
 	/// Remote access is off.
@@ -165,6 +137,7 @@ enum Action {
 	Close,
 	Allow,
 	Renew,
+	Copy,
 	Tick,
 	Done,
 }
@@ -193,6 +166,7 @@ fn mount_dialog(app: &mut Tern) {
 					Action::Close => close(app),
 					Action::Allow => allow(app),
 					Action::Renew => renew(app),
+					Action::Copy => copy(app),
 					Action::Tick => tick(app),
 					Action::Done if matches!(app.desktop.pair.phase, Phase::Paired(_)) => close(app),
 					Action::Done => {},
@@ -274,6 +248,17 @@ fn allow(app: &mut Tern) {
 	app.desktop.pair.phase = Phase::Allowing;
 	start(app, Job::Allow);
 	present(app, false);
+}
+
+/// Copy link: the code's link, to send to a device that can't scan it.
+fn copy(app: &mut Tern) {
+	if app.desktop.pair.phase == Phase::Showing
+		&& let Some(code) = &app.desktop.pair.code
+	{
+		app.session.out.copy(code.link.to_url());
+		let name = code.link.name.clone();
+		stencil_kit::toast(&mut app.ui, &stencil_i18n::tr!("stage.browser.copied"), &name);
+	}
 }
 
 /// New code: the shown one is withdrawn, a fresh one replaces it.
@@ -361,7 +346,7 @@ fn headless_code() -> Code {
 		expires: None,
 		addrs: vec![std::net::SocketAddr::from(([100, 101, 102, 103], 8376))],
 	};
-	let qr = Arc::new(Qr::encode(&link.to_url()).unwrap_or(Qr { size: 0, dark: Vec::new() }));
+	let qr = Arc::new(Qr::encode(&link.to_url()).unwrap_or_default());
 	Code { link, offer: String::from("00000000"), expires: HEADLESS_NOW + LIFETIME, dir: None, qr }
 }
 
@@ -405,49 +390,6 @@ fn show(app: &mut Tern, code: Code) {
 	app.desktop.pair.code = Some(code);
 	app.desktop.pair.phase = Phase::Showing;
 	app.desktop.pair.ticks = 0;
-}
-
-/// The pairing code drawn in its box.
-struct QrPaint(Arc<Qr>);
-
-impl Painted for QrPaint {
-	fn paint(&mut self, cx: &mut PaintCx<'_>) {
-		paint(cx, &self.0);
-	}
-}
-
-/// Paints `qr`'s dark modules centered in the content box, each module a
-/// whole number of device pixels and every edge on one, so the code stays
-/// crisp at any scale.
-fn paint(cx: &mut PaintCx<'_>, qr: &Qr) {
-	if qr.size == 0 {
-		return;
-	}
-	let scale = cx.scale.max(1.0);
-	let modules = f32::from(u16::try_from(qr.size).unwrap_or(u16::MAX));
-	let side = cx.content.raw().w.min(cx.content.raw().h);
-	let module = ((side * scale / modules).floor().max(1.0)) / scale;
-	let total = module * modules;
-	let snap = |v: f32| (v * scale).round() / scale;
-	let x0 = snap(cx.content.raw().x + (cx.content.raw().w - total) / 2.0);
-	let y0 = snap(cx.content.raw().y + (cx.content.raw().h - total) / 2.0);
-	let ink = gfx::Paint::Solid(Rgba::new(0.035, 0.035, 0.04, 1.0));
-	let at = |i: usize| f32::from(u16::try_from(i).unwrap_or(u16::MAX)) * module;
-	for y in 0..qr.size {
-		let mut x = 0;
-		while x < qr.size {
-			if !qr.at(x, y) {
-				x += 1;
-				continue;
-			}
-			let run = x;
-			while x < qr.size && qr.at(x, y) {
-				x += 1;
-			}
-			let rect = gfx::Rect { x: x0 + at(run), y: y0 + at(y), w: at(x - run), h: module };
-			cx.scene.fill(rect, gfx::Radii::ZERO, &ink);
-		}
-	}
 }
 
 /// A second passed: the countdown, and whether the phone used the code.
@@ -607,6 +549,9 @@ fn present(app: &mut Tern, focus: bool) {
 						<span class="tn-pq-note">{stencil_i18n::tr!("files_carly.pair_sheet.works_once_for_10_minutes")}</span>
 						<span class="grow"/>
 						<button ref={&mut primary} class="btn sm quiet" on:click={Action::Close}>{stencil_i18n::tr!("files_carly.pair_sheet.close")}<Kbd key="esc"/></button>
+						if *phase == Phase::Showing {
+							<button class="btn sm quiet" on:click={Action::Copy}>{stencil_i18n::tr!("core.menus.copy_link")}</button>
+						}
 						<button class="btn sm" class:quiet={*phase == Phase::Showing}
 							disabled={!matches!(phase, Phase::Showing | Phase::Expired | Phase::Failed(_))}
 							on:click={Action::Renew}>{stencil_i18n::tr!("files_carly.pair_sheet.new_code")}</button>
@@ -644,7 +589,7 @@ pub fn state(app: &Tern) -> serde_json::Value {
 		"phase": sheet.phase.name(),
 		"host": sheet.code.as_ref().map(|c| c.link.name.clone()),
 		"left": sheet.code.as_ref().map(|c| left(c, now(app))),
-		"modules": sheet.code.as_ref().map(|c| c.qr.size),
+		"modules": sheet.code.as_ref().map(|c| c.qr.modules()),
 	})
 }
 

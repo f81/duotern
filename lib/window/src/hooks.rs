@@ -271,7 +271,7 @@ impl<D: Doc> Driver for WindowDriver<'_, D> {
 		self.host.request_frame_after(ms.max(0.0) / 1000.0);
 	}
 
-	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	#[cfg(any(target_os = "macos", target_os = "linux", windows, target_os = "android"))]
 	fn open(&mut self, opening: Opening) -> Result<(), String> {
 		let window = opening
 			.doc
@@ -281,12 +281,12 @@ impl<D: Doc> Driver for WindowDriver<'_, D> {
 		Ok(())
 	}
 
-	#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+	#[cfg(target_os = "ios")]
 	fn open(&mut self, _opening: Opening) -> Result<(), String> {
 		Err(stencil_i18n::tr!("control.no_other_window").into_owned())
 	}
 
-	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	#[cfg(any(target_os = "macos", target_os = "linux", windows, target_os = "android"))]
 	fn raise(&mut self, name: &'static str) -> bool {
 		let opened = self.window.opened.iter().find(|(n, _)| *n == name);
 		if let Some((_, window)) = opened {
@@ -295,16 +295,16 @@ impl<D: Doc> Driver for WindowDriver<'_, D> {
 		opened.is_some()
 	}
 
-	#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+	#[cfg(target_os = "ios")]
 	fn raise(&mut self, _name: &'static str) -> bool {
 		false
 	}
 
 	fn close(&mut self, name: &'static str) {
 		// Dropping a window closes it.
-		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+		#[cfg(any(target_os = "macos", target_os = "linux", windows, target_os = "android"))]
 		self.window.opened.retain(|(n, _)| *n != name);
-		#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+		#[cfg(target_os = "ios")]
 		let _ = name;
 		self.host.request_frame();
 	}

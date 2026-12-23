@@ -22,6 +22,17 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
 
+    <!-- Talking to agents: speech to text by the device's recognizer app,
+         asked for when the user first turns it on. An app sees no
+         recognizer it does not name here (Android 11+). -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+    </queries>
+
     <!-- Remote hosts: their direct and relayed connections, and finding
          them on the local network. -->
     <uses-permission android:name="android.permission.INTERNET" />

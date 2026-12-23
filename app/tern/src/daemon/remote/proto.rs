@@ -492,8 +492,8 @@ impl From<pb::Service> for Service {
 }
 
 #[cfg(hosts)]
-impl From<&crate::update::Offer> for Build {
-	fn from(offer: &crate::update::Offer) -> Self {
+impl From<&crate::builds::Offer> for Build {
+	fn from(offer: &crate::builds::Offer) -> Self {
 		Self {
 			id:         offer.release.id.clone(),
 			version:    offer.release.version.clone(),
@@ -508,10 +508,10 @@ impl From<&crate::update::Offer> for Build {
 }
 
 #[cfg(hosts)]
-impl From<Build> for crate::update::Offer {
+impl From<Build> for crate::builds::Offer {
 	fn from(b: Build) -> Self {
 		Self {
-			release:       crate::update::Release {
+			release:       crate::builds::Release {
 				id:         b.id,
 				version:    b.version,
 				commit:     b.commit,

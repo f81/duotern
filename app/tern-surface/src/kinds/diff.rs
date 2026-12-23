@@ -299,6 +299,9 @@ struct Model {
 	/// Per hunk, the count of lines omitted before it. Transcript previews
 	/// suppress the leading gap.
 	gaps:    Vec<usize>,
+	/// Per hunk of a recorded review, whether the lines omitted before it
+	/// could not be counted ([`Span::gap`]).
+	blind:   Vec<bool>,
 	/// Per hunk, the header's trailing context (`fn main() {`).
 	heads:   Vec<String>,
 	/// Full `@@` ranges for a recorded review; transcript previews use fold rows
@@ -313,7 +316,49 @@ struct Model {
 	runs:    [Vec<Range<usize>>; 2],
 }
 
+/// Where a recorded hunk's lines sit against those the hunks before it showed.
+pub(crate) struct Span {
+	/// The lines it shows on each side: old, new.
+	pub counts: [usize; 2],
+	/// The lines left unshown between the last hunk and it, when both sides
+	/// agree on how many; `None` when they do not, as successive calls can
+	/// edit unrelated or overlapping ranges.
+	pub gap:    Option<usize>,
+	/// Where it leaves off on each side: the next hunk's gap counts from here.
+	pub end:    [usize; 2],
+}
+
+/// The [`Span`] of `hunk` after hunks that left off at `end` (`[0; 2]` for
+/// the first).
+pub(crate) fn span(hunk: &Hunk, end: [usize; 2]) -> Span {
+	let counts =
+		[Op::Add, Op::Del].map(|skip| hunk.lines.iter().filter(|(op, _)| *op != skip).count());
+	// A zero-length range starts *after* its line; a nonempty one starts at it.
+	let starts = [hunk.old_start, hunk.new_start];
+	let before = [0, 1].map(|s| starts[s].saturating_sub(usize::from(counts[s] > 0)));
+	let skipped = [0, 1].map(|s| before[s].saturating_sub(end[s]));
+	Span {
+		counts,
+		gap: (skipped[0] == skipped[1]).then_some(skipped[0]),
+		end: [0, 1].map(|s| before[s].saturating_add(counts[s])),
+	}
+}
+
 impl Model {
+	/// How many lines of the file row `line` stands for: a fold row the
+	/// lines it skips, a hunk's header the one line a gap it could not count
+	/// is shown as, a line its own (a split pair of a change, both).
+	fn weight(&self, line: Line) -> u32 {
+		let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+		match line {
+			Line::Empty => 0,
+			Line::Sep(k) => count(self.gaps[k]),
+			Line::Header(k) => u32::from(self.blind.get(k).copied().unwrap_or(false)),
+			Line::ReviewCtx(..) | Line::Ctx(..) | Line::One(..) | Line::Pair(false, ..) => 1,
+			Line::Pair(true, o, n) => u32::from(o.is_some()) + u32::from(n.is_some()),
+		}
+	}
+
 	/// Adds a line to `side`; returns its index.
 	fn push(&mut self, side: usize, text: &str, num: usize) -> usize {
 		self.sides[side].push(SideLine {
@@ -393,29 +438,20 @@ impl Model {
 				i = end;
 			}
 			if recorded {
-				let counts = [0, 1].map(|s| m.sides[s].len() - starts[s]);
-				// A zero-length range starts *after* its line; a nonempty one
-				// starts at it.
-				let starts = [h.old_start, h.new_start];
-				let before = [0, 1].map(|s| starts[s].saturating_sub(usize::from(counts[s] > 0)));
-				let skipped = [0, 1].map(|s| before[s].saturating_sub(end[s]));
-				// Successive calls can edit unrelated or overlapping ranges.
+				let at = span(h, end);
 				// Announce an omission only when both sides leave the same number
 				// of lines unshown.
-				let gap = if skipped[0] == skipped[1] {
-					skipped[0]
-				} else {
-					0
-				};
+				let gap = at.gap.unwrap_or(0);
 				m.gaps.push(gap);
+				m.blind.push(at.gap.is_none());
 				if gap > 0 {
 					m.rows.insert(header_at, Row::Sep(k));
 				}
 				m.headers.push(format!(
 					"@@ -{},{} +{},{} @@",
-					h.old_start, counts[0], h.new_start, counts[1]
+					h.old_start, at.counts[0], h.new_start, at.counts[1]
 				));
-				end = [0, 1].map(|s| before[s].saturating_add(counts[s]));
+				end = at.end;
 			} else {
 				m.gaps.push(if k == 0 {
 					0
@@ -1184,6 +1220,10 @@ fn draw(ui: &mut Document, s: &mut DiffState, dom: Dom, split: bool) {
 	s.sync_rows(ui, dom, window);
 }
 
+/// How far (px) a row may reach into a span of rows without counting as in
+/// it: layout rounding.
+const SEEN_EDGE: f32 = 1.0;
+
 /// The text element drawing find occurrence `nth` of `query` and the
 /// occurrence's number within it, counted in the lines' drawn text in row
 /// order (the last occurrence when the text holds fewer); `Err` with where
@@ -1579,6 +1619,9 @@ pub(crate) struct RecordedDiff {
 	/// Visual row index per hunk in the current layout, including unmounted
 	/// headers.
 	anchors: Vec<usize>,
+	/// The file line each row of the current layout starts at, as
+	/// [`Model::weight`] counts them, and last the lines of the whole file.
+	starts:  Vec<u32>,
 }
 
 impl RecordedDiff {
@@ -1602,6 +1645,7 @@ impl RecordedDiff {
 				..Default::default()
 			},
 			anchors: Vec::new(),
+			starts: Vec::new(),
 		}
 	}
 
@@ -1658,6 +1702,129 @@ impl RecordedDiff {
 				.enumerate()
 				.filter_map(|(i, row)| matches!(row, Line::Header(_)).then_some(i)),
 		);
+		self.starts.clear();
+		let mut at = 0u32;
+		for &row in self.data.lines() {
+			self.starts.push(at);
+			at = at.saturating_add(self.data.model.weight(row));
+		}
+		self.starts.push(at);
+	}
+
+	/// The rows' container: where its first row starts is the origin of
+	/// [`Self::offset`] and [`Self::share`].
+	pub(crate) const fn body(&self) -> NodeId {
+		self.dom.body
+	}
+
+	/// Whether the rows are laid out for [`Self::offset`], [`Self::share`] and
+	/// [`Self::seen`].
+	pub(crate) const fn indexed(&self) -> bool {
+		self.starts.len() > 1
+	}
+
+	/// The lines the file's rows stand for.
+	fn lines_in_all(&self) -> f32 {
+		self.starts.last().map_or(0.0, |&n| n as f32)
+	}
+
+	/// Where the line `share` (0..=1) of the way through the file starts, in
+	/// px below the first row: inside a row that stands for several lines, or
+	/// wraps, in proportion.
+	pub(crate) fn offset(&self, ui: &Document, share: f32) -> f32 {
+		let body = self.dom.body;
+		let rows = self.starts.len().saturating_sub(1);
+		if rows == 0 {
+			return 0.0;
+		}
+		let at = share.clamp(0.0, 1.0) * self.lines_in_all();
+		let row = self.starts[..rows]
+			.partition_point(|&s| s as f32 <= at)
+			.saturating_sub(1);
+		let [from, to] = [self.starts[row], self.starts[row + 1]].map(|n| n as f32);
+		let within = if to > from {
+			((at - from) / (to - from)).clamp(0.0, 1.0)
+		} else {
+			0.0
+		};
+		ui.item_top(body, row) + within * ui.item_extent(body, row).px
+	}
+
+	/// How far through the file's lines (0..=1) `y` px below the first row
+	/// is: the inverse of [`Self::offset`].
+	pub(crate) fn share(&self, ui: &Document, y: f32) -> f32 {
+		let body = self.dom.body;
+		let all = self.lines_in_all();
+		let Some(row) = ui
+			.item_at(body, y.max(0.0))
+			.filter(|_| all > 0.0 && self.starts.len() > 1)
+		else {
+			return 0.0;
+		};
+		let extent = ui.item_extent(body, row).px;
+		let within = if extent > 0.0 {
+			((y - ui.item_top(body, row)) / extent).clamp(0.0, 1.0)
+		} else {
+			0.0
+		};
+		let [from, to] = [self.starts[row], self.starts[row + 1]].map(|n| n as f32);
+		((from + within * (to - from)) / all).clamp(0.0, 1.0)
+	}
+
+	/// The lines the rows between `top` and `bottom` px below the first row
+	/// show, a row reaching in by less than a px left out: the first and last
+	/// new-side line numbers, and up to `limit` of them as a patch reads
+	/// them.
+	pub(crate) fn seen(
+		&self,
+		ui: &Document,
+		top: f32,
+		bottom: f32,
+		limit: usize,
+	) -> (Option<(u32, u32)>, String) {
+		let body = self.dom.body;
+		let model = &self.data.model;
+		let mut text = String::new();
+		let mut numbers: Option<(u32, u32)> = None;
+		let mut shown = 0;
+		let Some(first) = ui.item_at(body, top + SEEN_EDGE) else {
+			return (numbers, text);
+		};
+		for (i, &row) in self.data.lines().iter().enumerate().skip(first) {
+			if ui.item_top(body, i) >= bottom - SEEN_EDGE {
+				break;
+			}
+			let drawn = match row {
+				Line::ReviewCtx(_, n) | Line::Ctx(_, n) => [Some((" ", 1, n)), None],
+				Line::One(class, side, k) => {
+					let mark = match class {
+						"add" => "+",
+						"del" => "-",
+						_ => " ",
+					};
+					[Some((mark, side, k)), None]
+				},
+				Line::Pair(true, o, n) => [o.map(|o| ("-", 0, o)), n.map(|n| ("+", 1, n))],
+				Line::Pair(false, _, n) => [n.map(|n| (" ", 1, n)), None],
+				Line::Empty | Line::Header(_) | Line::Sep(_) => [None, None],
+			};
+			for (mark, side, k) in drawn.into_iter().flatten() {
+				let line = &model.sides[side][k];
+				if side == 1 {
+					let num = u32::try_from(line.num).unwrap_or(u32::MAX);
+					numbers = Some((numbers.map_or(num, |(first, _)| first), num));
+				}
+				if shown < limit {
+					if shown > 0 {
+						text.push('\n');
+					}
+					text.push_str(mark);
+					text.push_str(code::drawn(&line.text));
+					shown += 1;
+				}
+			}
+		}
+		(numbers, text)
 	}
 
 	/// Follows the selected layout and the viewport; spans land on the same

@@ -13,6 +13,10 @@ with dlsym and reports an unknown button where it is missing: linked directly,
 the symbol kept the library from loading on Android 12 and older. Drop it once
 upstream stops linking API 33 symbols unconditionally.
 
+KeyEvent::flags, which only GameActivity's has upstream, tells a button the
+user let go from one the system canceled as the focus moved to the app's
+window on another screen. Drop it once NativeActivity's has it.
+
 Reapply on a fresh copy of a newer android-activity:
 `patch -p1 -d vendor/android-activity < vendor/android-activity.patch`.
 
@@ -61,3 +65,19 @@ Reapply on a fresh copy of a newer android-activity:
          action_button.into()
      }
  
+@@ -512,6 +528,15 @@
+         keycode.into()
+     }
+ 
++    // stencil patch: GameActivity's KeyEvent has its flags; this one lacked them.
++    /// Flags associated with this [`KeyEvent`].
++    ///
++    /// See [the NDK docs](https://developer.android.com/ndk/reference/group/input#akeyevent_getflags)
++    #[inline]
++    pub fn flags(&self) -> crate::input::KeyEventFlags {
++        self.ndk_event.flags().into()
++    }
++
+     /// Returns the number of repeats of a key.
+     ///
+     /// See [the NDK

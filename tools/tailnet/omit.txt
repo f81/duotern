@@ -1,0 +1,30 @@
+# The Tailscale features the tailnet library (lib/tailnet/go) is built without:
+# build.sh gives each name to Go as the tag ts_omit_NAME, and notices.py
+# resolves the modules the same way. Names are separated by whitespace, `#`
+# starts a comment. Tern's node is a client of the user's tailnets: it dials
+# its computers and answers one UDP port, and serves, routes, updates and
+# reports nothing else.
+#
+# Left in on purpose: tailnetlock (a tailnet with Tailnet Lock has its nodes
+# verified by it), nattraversal, udptransport, portmapper and bakedroots
+# (direct connections and the roots to reach Tailscale with), and the rest
+# of tsnet's own needs (dns, health, c2n, osrouter, netstack).
+
+# What other devices could use this one for.
+serve peerapiserver taildrop drive ssh webclient relayserver
+appconnectors conn25 advertiseexitnode advertiseroutes bird kube flashappliance
+
+# The desktop's and Linux's own services, and hardware an app cannot reach.
+dbus networkmanager resolved sdnotify systray desktop_sessions iptables
+linkspeed linuxdnsfight listenrawdisco tundevstats syslog synology tap
+wakeonlan tpm capture
+
+# Command line tools, cloud and update machinery.
+acme aws cloud completion completion_scripts cliconndiag clientupdate doctor
+debugportmapper qrcodes webbrowser posture
+
+# Network probes and proxies Android's app sandbox has no use for.
+captiveportal outboundproxy useproxy
+
+# Logs and flow records sent to Tailscale.
+logtail netlog

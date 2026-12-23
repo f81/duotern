@@ -10,12 +10,15 @@
 # tern's library as a cdylib (its `android_main` is the activity's
 # entry point) with the NDK's clang (tools/android/env.sh), in the dev
 # profile, --release's or the one named (releases build `ci`,
-# tools/build/package-tern.sh), handing it CARGO_ARGS. aapt2 links the
+# tools/build/package-tern.sh), handing it CARGO_ARGS. Go builds the tailnet
+# library (lib/tailnet/go, Tailscale's tsnet) for the same ABI with that clang
+# (tools/tailnet/build.sh, into target/tailnet/TRIPLE, skipped while its
+# sources are unchanged): every APK needs Go, besides the NDK. aapt2 links the
 # manifest and the launcher and notification icons against the platform's
 # android.jar, the stripped library goes in as lib/ABI/libtern.so beside
-# the NDK's libc++_shared.so (profiles but dev strip its symbol table too,
-# keeping the dynamic symbols the loader needs; the unstripped library stays
-# at target/TRIPLE/PROFILE/libtern.so for
+# libstencil_tailnet.so and the NDK's libc++_shared.so (profiles but dev strip
+# its symbol table too, keeping the dynamic symbols the loader needs; the
+# unstripped library stays at target/TRIPLE/PROFILE/libtern.so for
 # llvm-symbolizer). javac builds stencil-platform's Java (the NativeActivity
 # subclass with its IME editor and launch-screen gate, its notifications and
 # their receiver, and the live update, which uses Android 16's API: the
@@ -139,6 +142,8 @@ x86_64-linux-android) abi=x86_64 ;;
 	exit 2
 	;;
 esac
+# Before the long Rust build: a machine without Go stops here.
+tailnet=$(tools/tailnet/build.sh "$target" "target/tailnet/$target")
 rustup target add "$target" >/dev/null
 # Only this build links the library as a shared object: desktop builds of
 # tern keep it an rlib.
@@ -354,6 +359,8 @@ java -cp "$deps/$r8" com.android.tools.r8.D8 --release --min-api "$ANDROID_API" 
 	-o "$work/apk/lib/$abi/libtern.so" "${CARGO_TARGET_DIR:-target}/$target/$profile/libtern.so"
 # The C++ runtime the C++ dependencies (Luau, SQLite's tooling) link to.
 cp "$ANDROID_NDK_TOOLCHAIN/sysroot/usr/lib/$target/libc++_shared.so" "$work/apk/lib/$abi/"
+# The Go library: already stripped, and linked for 16 KiB pages as the check below demands.
+cp "$tailnet" "$work/apk/lib/$abi/"
 # zipalign cannot fix a misaligned ELF (including a prebuilt library from the NDK).
 for lib in "$work"/apk/lib/*/*.so; do
 	if ! "$ANDROID_NDK_TOOLCHAIN/bin/llvm-readelf" --elf-output-style=JSON -l "$lib" |

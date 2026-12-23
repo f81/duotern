@@ -8,11 +8,12 @@ missing() {
 	exit 1
 }
 
-for tool in just bun llvm-config ninja; do
+for tool in just bun llvm-config ninja go; do
 	command -v "$tool" >/dev/null || missing "$tool"
 done
 [[ -x $(llvm-config --bindir)/ld64.lld ]] || missing ld64.lld
 [[ -d /opt/macos-sdk/MacOSX15.5.sdk ]] || missing MacOSX15.5.sdk
+[[ $(go env GOVERSION) == go1.27.5 ]] || missing go1.27.5
 channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
 rustc=$(rustup which --toolchain "$channel" rustc) || missing "$channel"
 "$rustc" --version

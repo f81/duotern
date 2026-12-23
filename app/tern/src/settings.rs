@@ -875,6 +875,13 @@ pub struct Settings {
 	/// omp's composer stays open while its pane is not the one being typed
 	/// in; off (the default), it folds to one row.
 	pub keep_composer_open:      bool,
+	/// On a device with a second screen, the agents' work fills the upper
+	/// one and talking to them the lower one ([`crate::view::duo`]); off,
+	/// the window stays on one.
+	pub both_screens:            bool = true,
+	/// Letting go of talk there sends what was said a moment later; off, it
+	/// waits for a send.
+	pub talk_sends:              bool = true,
 	/// How omp's composer shows its draft: plain text or rendered Markdown.
 	pub composer_text:           ComposerText,
 	/// How chat transcripts on surfaces (omp's) read: Reader, Spine or
@@ -953,6 +960,16 @@ pub struct Settings {
 	/// service (`tern remote serve` as root, `/etc/tern/access.toml`).
 	#[side(host)]
 	pub share_sessions:          bool = true,
+	/// This user's own service (`tern remote serve --user` without
+	/// `--access`, which [`Self::share_sessions`] lets start) also lets in the
+	/// devices signed in to Tailscale as the login this machine's own node
+	/// belongs to, without a pairing link: untagged ones, connecting
+	/// directly over the Tailscale interface
+	/// (`daemon::remote` documents the checks). The service reads it at
+	/// each login, so changing it needs no restart
+	/// ([`Settings::saved_tailscale_devices`]). Off by default.
+	#[side(host)]
+	pub tailscale_devices:       bool,
 	/// The session daemon shows its icon in the menu bar (macOS) or the
 	/// system tray (Windows, Linux desktops with one) for as long as it
 	/// runs: what its panes do, and Tern's actions without a window
@@ -1573,6 +1590,21 @@ impl Settings {
 			}
 		}
 		saved::<Saved>().share_sessions
+	}
+
+	/// The saved [`Settings::tailscale_devices`] alone, or the default: what
+	/// the user's own remote service reads at each login, without building
+	/// every setting.
+	#[cfg(native)]
+	pub fn saved_tailscale_devices() -> bool {
+		/// The one field read of `settings.json`.
+		#[derive(Deserialize, Default)]
+		#[serde(default)]
+		struct Saved {
+			/// [`Settings::tailscale_devices`].
+			tailscale_devices: bool,
+		}
+		saved::<Saved>().tailscale_devices
 	}
 
 	/// The settings the page's local storage keeps, or the defaults.

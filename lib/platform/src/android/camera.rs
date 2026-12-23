@@ -12,7 +12,10 @@
 use std::{
 	ffi::{CStr, c_int, c_void},
 	ptr::{self, NonNull},
-	sync::atomic::{AtomicU64, Ordering},
+	sync::{
+		OnceLock,
+		atomic::{AtomicU64, Ordering},
+	},
 	thread,
 	time::{Duration, Instant},
 };
@@ -35,6 +38,9 @@ unsafe extern "C" {}
 
 /// The permission's name.
 const PERMISSION: &str = "android.permission.CAMERA";
+/// `PackageManager.FEATURE_CAMERA_ANY`: the device has a camera, or takes
+/// one.
+const FEATURE: &str = "android.hardware.camera.any";
 /// The picture asked of the camera: 16:9, which every camera streams as
 /// YUV.
 const SIZE: (i32, i32) = (1280, 720);
@@ -69,6 +75,34 @@ fn with_activity<T>(
 		f(env, &activity)
 	})
 	.map_err(|error: jni::errors::Error| error.to_string())
+}
+
+pub fn present() -> bool {
+	static PRESENT: OnceLock<bool> = OnceLock::new();
+	*PRESENT.get_or_init(|| {
+		let found = with_activity(|env, activity| {
+			let packages = env
+				.call_method(
+					activity,
+					jni_str!("getPackageManager"),
+					jni_sig!("()Landroid/content/pm/PackageManager;"),
+					&[],
+				)?
+				.l()?;
+			let name = env.new_string(FEATURE)?;
+			env.call_method(
+				&packages,
+				jni_str!("hasSystemFeature"),
+				jni_sig!("(Ljava/lang/String;)Z"),
+				&[JValue::Object(&name)],
+			)?
+			.z()
+		});
+		found.unwrap_or_else(|error| {
+			tracing::warn!(%error, "cannot tell whether the device has a camera");
+			true
+		})
+	})
 }
 
 pub fn access() -> bool {

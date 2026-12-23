@@ -1563,6 +1563,15 @@ impl Doc for Tern {
 			super::cloud::attach(self, bus.waker(Capability::Cloud));
 		}
 		super::carly::set_wake(self, bus.waker(Capability::Carly));
+		#[cfg(native)]
+		super::duo::attach(self, bus.waker(Capability::Duo));
+		// The tailnets the user signed in to open again with the first real
+		// window (nodes outlive windows; a client without the library
+		// opens none).
+		#[cfg(native)]
+		if !self.session.is_ephemeral() {
+			crate::tailnet::restore(bus.waker(Capability::Tailnet));
+		}
 		let windows = bus.clone();
 		super::windows::attach(self, Wake::new(move || windows.wake_window()));
 		#[cfg(wasm)]
@@ -1842,6 +1851,10 @@ impl Doc for Tern {
 		#[cfg(native)]
 		crate::plugins::cx::cap::visibility(self);
 		super::widgets::tick(self);
+		#[cfg(native)]
+		let duo = super::duo::tick(self);
+		#[cfg(not(native))]
+		let duo = false;
 		let stage = stage::tick(self);
 		let plane = super::workplane::tick(self);
 		let pip = super::pip::tick(self);
@@ -1853,6 +1866,7 @@ impl Doc for Tern {
 		#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 		let quick = false;
 		stage
+			|| duo
 			|| plane
 			|| pip
 			|| peek
@@ -1901,6 +1915,8 @@ impl Doc for Tern {
 		self.drain_deferred();
 		stage::fit_floor(self);
 		stage::fit(self);
+		#[cfg(native)]
+		super::duo::fit(self);
 		// Below the banners, which placed themselves in the stage's fit.
 		super::needs::place(self);
 		super::pip::fit(self);
@@ -1957,8 +1973,21 @@ impl HasSystem for Tern {
 		&mut self.system
 	}
 
+	#[cfg(native)]
+	fn gamepad(&mut self, event: stencil_window::system::GamepadEvent) -> bool {
+		self.stage.reclaim_terms(&mut self.session);
+		self.drain_deferred();
+		super::duo::gamepad(self, event)
+	}
+
 	fn system_event(&mut self, event: &SystemEvent) {
 		self.stage.reclaim_terms(&mut self.session);
+		// The recognizer talks many times a second: what it says presents only
+		// the views that show it.
+		#[cfg(native)]
+		if super::duo::heard(self, event) {
+			return;
+		}
 		self.edited();
 		match event {
 			SystemEvent::OpenFiles(paths) => {
@@ -2031,6 +2060,8 @@ impl HasSystem for Tern {
 			// A phone's app came to the front or left it: what posts follows.
 			SystemEvent::AppPhase(phase) => {
 				super::notices::phase(self, *phase);
+				#[cfg(native)]
+				super::tailnet::phase(self, *phase);
 				return;
 			},
 			SystemEvent::GlobalShortcut(accelerator)
@@ -2157,6 +2188,8 @@ impl Tern {
 		// What the next input's handlers claim for the keymap, as the app
 		// now stands.
 		super::keys::refresh(self);
+		#[cfg(native)]
+		super::duo::turn(self, host);
 		{
 			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 			if std::mem::take(&mut self.close_window) {

@@ -36,7 +36,7 @@ use std::{
 use stencil_thread::{Builder, Qos};
 use stencil_trace::{CrashHooks, crash_context};
 
-use crate::{account, settings::Settings, update};
+use crate::{account, builds, settings::Settings, update};
 
 /// `0` never sends, `1` always does (a development build too), whatever
 /// the setting.
@@ -279,7 +279,7 @@ pub(crate) const fn keep(status: Option<u16>) -> bool {
 }
 
 /// Sends up to [`PER_RUN`] reports of `dir`, newest first, to
-/// [`update::build_url`], deleting each per [`keep`]; stops at the first
+/// [`builds::build_url`], deleting each per [`keep`]; stops at the first
 /// that stays. One sender runs at a time (`wait`s for one running, or
 /// leaves it the reports); `token` is asked once, when there are reports.
 fn send(dir: &Path, wait: bool, token: impl FnOnce() -> Option<String>) {
@@ -299,8 +299,8 @@ fn send(dir: &Path, wait: bool, token: impl FnOnce() -> Option<String>) {
 		return;
 	}
 	let token = token();
-	let url = format!("{}/api/products/{PRODUCT}/crashes", update::build_url());
-	let agent = account::http_agent(Some(API_TIMEOUT));
+	let url = format!("{}/api/products/{PRODUCT}/crashes", builds::build_url());
+	let agent = crate::http::agent(Some(API_TIMEOUT));
 	for (path, json) in reports {
 		let status = upload(&agent, &url, token.as_deref(), &json);
 		let name = path.file_name().unwrap_or_default();

@@ -181,7 +181,7 @@ fn run(
 	state: &AtomicU8,
 	report: &(dyn Fn(Polled) + Send + Sync),
 ) {
-	let agent = crate::account::http_agent(Some(POLL_TIMEOUT));
+	let agent = crate::http::agent(Some(POLL_TIMEOUT));
 	let mut attempt = 0;
 	loop {
 		let stops = state

@@ -16,7 +16,7 @@ mod tests {
 	#[test]
 	fn validates_catalog() {
 		CATALOG.validate().unwrap();
-		assert_eq!(CATALOG.keys().len(), 144);
+		assert_eq!(CATALOG.keys().len(), 146);
 	}
 
 	#[test]

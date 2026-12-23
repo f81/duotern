@@ -341,8 +341,12 @@ pub(super) fn install<V: Reaction>(doc: &mut Document, owner: NodeId, props: V::
 /// without advancing the session revision.
 pub(super) fn provide_structural(app: &mut Tern) {
 	let root = app.ui.root();
-	let mode =
-		ShellMode { phone: super::phone::on(app), embed: app.is_embed(), quick: app.is_quick() };
+	let mode = ShellMode {
+		phone: super::phone::on(app),
+		embed: app.is_embed(),
+		quick: app.is_quick(),
+		duo:   app.is_duo(),
+	};
 	let id = app.session.focus_id();
 	let active = ActivePane {
 		id,

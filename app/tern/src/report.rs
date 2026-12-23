@@ -40,7 +40,7 @@ use stencil_encoding::hex;
 use stencil_thread::{Builder, Qos};
 use stencil_trace::crash::Snapshot;
 
-use crate::{account, crash, update};
+use crate::{account, builds, crash};
 
 pub mod cli;
 
@@ -252,7 +252,7 @@ pub fn file(draft: Draft, token: impl FnOnce() -> Option<String>) -> Filed {
 	if let Err(e) = lock {
 		return Filed::Later(dir, e.to_string());
 	}
-	let agent = account::http_agent(Some(UPLOAD_TIMEOUT));
+	let agent = crate::http::agent(Some(UPLOAD_TIMEOUT));
 	let sent = deliver(&agent, &url(), token().as_deref(), &dir);
 	settle(dir, sent)
 }
@@ -294,7 +294,7 @@ pub fn fix_prompt(dir: &Path) -> String {
 
 /// The build service's report intake.
 fn url() -> String {
-	format!("{}/api/products/{PRODUCT}/reports", update::build_url())
+	format!("{}/api/products/{PRODUCT}/reports", builds::build_url())
 }
 
 /// Writes `draft` into a new folder of `root` (`<time>-<kind>`), its
@@ -468,7 +468,7 @@ fn send_pending(root: &Path, token: impl FnOnce() -> Option<String>) {
 	reports.reverse();
 	let token = token();
 	let url = url();
-	let agent = account::http_agent(Some(UPLOAD_TIMEOUT));
+	let agent = crate::http::agent(Some(UPLOAD_TIMEOUT));
 	for dir in reports.into_iter().take(PER_RUN) {
 		let sent = deliver(&agent, &url, token.as_deref(), &dir);
 		if matches!(settle(dir, sent), Filed::Later(..)) {
@@ -547,7 +547,7 @@ fn settle(dir: PathBuf, sent: Sent) -> Filed {
 				dir,
 				stencil_i18n::tr!(
 					"cli.report.answered",
-					value_1 = stencil_i18n::Arg::display(&(update::build_url())),
+					value_1 = stencil_i18n::Arg::display(&(builds::build_url())),
 					status = stencil_i18n::Arg::display(&status),
 				),
 			);

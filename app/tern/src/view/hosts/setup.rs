@@ -184,6 +184,9 @@ pub(super) fn apply(app: &mut Tern, events: Vec<SetupEvent>) {
 				view.note.clear();
 			},
 			SetupEvent::Note(note) => view.note = note,
+			// Only a setup over the tailnet asks; this dialog starts `ssh`'s,
+			// which asks on a terminal of its own.
+			SetupEvent::Ask(_) => {},
 			SetupEvent::Failed { step, error, needs_terminal } => {
 				view.step = step;
 				view.failed = Some((error, needs_terminal));

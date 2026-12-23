@@ -1,0 +1,15 @@
+# A new agent by voice: the folder on the pad, what to do said into it.
+speech access ready
+duo on
+size 833 468 2.30625
+ready
+surface-play "goldens/fixtures/park-docs.jsonl"
+target lower
+size 640 480 2
+target main
+wait 400
+duo scene new
+wait 600
+shot duo-new-upper
+target lower
+shot duo-new-lower

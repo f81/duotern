@@ -1,0 +1,470 @@
+/* The Tailscale flow (view/tailnet/sheet.rs): one page and one bar of buttons
+   that fill either the phone sheet's body and foot or the dialog a wide window
+   uses (the Add remote host dialog's layer and card, hosts.css), and the
+   Tailscale rows of the phone's Hosts page (view/phone_hosts.rs).
+
+   A screen is a title (the dialog's; the sheet has it in its header), a detail
+   line, then what it has: the code on its white card (only in a window wide
+   enough for someone to stand beside it: a phone signs in on itself), a field,
+   the rows, or a quiet busy ring. A screen with only a line to say (waiting,
+   joining, nothing found) centers it under a bare glyph. The buttons: side by
+   side with the lead one solid and trailing, stacked with the lead on top when
+   there are three. */
+
+@layer defaults;
+
+@scope (html) {
+	/* ---------- the page */
+	.tnt {
+		--tnt-in: 20px;
+		--tnt-edge: 14px;
+		display: flex;
+		flex-direction: column;
+		gap: 16px;
+		width: 100%;
+		box-sizing: border-box;
+		max-width: 480px;
+		margin: 0 auto;
+		padding: 4px 0 8px;
+		&.calm {
+			align-items: center;
+			text-align: center;
+			.tnt-detail {
+				max-width: 34ch;
+			}
+		}
+	}
+	.tnt-title {
+		margin: 0 var(--tnt-in);
+		font: 550 15px/20px var(--sans);
+		letter-spacing: -0.014em;
+		color: var(--t1);
+	}
+	/* the sheet carries its title in the header */
+	.ps-sheet .tnt-title {
+		display: none;
+	}
+	/* a bare glyph over a line, never in a tile or a ring */
+	.tnt-glyph {
+		display: grid;
+		place-items: center;
+		width: 48px;
+		height: 48px;
+		color: var(--t3);
+		.ico {
+			width: 32px;
+			height: 32px;
+		}
+	}
+	.tnt-detail {
+		margin: 0 var(--tnt-in);
+		font: var(--tp-sub, 14px) / var(--tp-sub-lh, 20px) var(--sans);
+		color: var(--t2);
+		text-wrap: pretty;
+		&[hidden] {
+			display: none;
+		}
+		/* what went wrong, in the program's own words, in the detail's place */
+		&.bad {
+			color: var(--bad-ink);
+			overflow-wrap: anywhere;
+			user-select: text;
+		}
+	}
+
+	/* ---------- the code: dark modules on white in both themes (a camera reads no
+	   inverted code); the padding is its quiet zone. A window too narrow to
+	   scan from has none. */
+	.tnt-code {
+		display: none;
+		align-self: center;
+		width: 216px;
+		height: 216px;
+		box-sizing: border-box;
+		padding: 20px;
+		border-radius: var(--r-panel);
+		background: var(--plate-light);
+		box-shadow: 0 0 0 1px var(--l2);
+	}
+	.tnt-qr {
+		width: 100%;
+		height: 100%;
+	}
+	@container phone-sheet (width >= 520px) {
+		.tnt-code:not([hidden]) {
+			display: block;
+		}
+		/* beside what it says: the sheet at Medium has no room for one under the
+		   other, and doesn't scroll */
+		.tnt:has(> .tnt-code:not([hidden])) {
+			flex-direction: row;
+			align-items: center;
+			gap: 24px;
+			text-align: start;
+			> .tnt-code {
+				order: -1;
+				flex: none;
+				margin-left: var(--tnt-in);
+			}
+			> .tnt-detail {
+				flex: 1;
+				max-width: none;
+				margin-left: 0;
+			}
+		}
+	}
+	@container tnt-window (width >= 520px) {
+		.tnt-code:not([hidden]) {
+			display: block;
+		}
+	}
+	/* the dialog's layer is the window's width, to measure it by */
+	.tnt-layer {
+		container: tnt-window / inline-size;
+	}
+
+	/* ---------- the field: the system keyboard's, one well */
+	.tnt-ask {
+		margin: 0 calc(var(--tnt-in) - 12px);
+		&[hidden] {
+			display: none;
+		}
+	}
+	.tnt-field {
+		display: flex;
+		align-items: center;
+		min-height: 52px;
+		padding: 0 14px;
+		border-radius: 14px;
+		background: var(--fill-1);
+		box-shadow: inset 0 0 0 1px var(--l1);
+		transition: box-shadow 0.15s;
+		&:focus-within {
+			box-shadow: inset 0 0 0 1px var(--l3);
+		}
+		/* the kit's field is the well: no box of its own, the input as wide as the row */
+		> .fld {
+			flex: 1;
+			align-self: stretch;
+			height: auto;
+			padding: 0;
+			border-radius: 0;
+			background: none;
+			box-shadow: none;
+			&:focus-within {
+				box-shadow: none;
+			}
+		}
+		input {
+			flex: 1;
+			min-width: 0;
+			font: 17px/22px var(--sans);
+		}
+	}
+
+	/* ---------- the rows: list rows between hairlines, a finger's height */
+	.tnt-rows {
+		box-shadow: inset 0 1px 0 var(--l1);
+		&[hidden] {
+			display: none;
+		}
+	}
+	.tnt-row {
+		position: relative;
+		display: flex;
+		align-items: center;
+		gap: 14px;
+		width: 100%;
+		min-height: var(--tp-row, 44px);
+		padding: 0 var(--tnt-edge) 0 var(--tnt-in);
+		border-radius: 0;
+		font: 400 var(--tp-text, 15px) / var(--tp-text-lh, 20px) var(--sans);
+		letter-spacing: -0.02em;
+		color: var(--t1);
+		text-align: left;
+		transition: background 0.3s var(--ease);
+		> .ico {
+			flex: none;
+			width: 20px;
+			height: 20px;
+			color: var(--t2);
+		}
+		/* the hairline between rows starts at the label */
+		& + .tnt-row::before {
+			content: '';
+			position: absolute;
+			top: 0;
+			left: calc(var(--tnt-in) + 34px);
+			right: 0;
+			height: 1px;
+			background: var(--l1);
+		}
+		&:hover {
+			background: var(--fill-1);
+		}
+		&:active {
+			background: var(--fill-2);
+			transition: none;
+		}
+		&.dim {
+			.tnt-lbl {
+				color: var(--t3);
+			}
+			> .ico {
+				color: var(--t4);
+			}
+		}
+	}
+	.tnt-lbl {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.tnt-val {
+		flex: none;
+		max-width: 45%;
+		overflow: hidden;
+		font: var(--tp-sub, 14px) / 18px var(--sans);
+		color: var(--t3);
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		&[hidden] {
+			display: none;
+		}
+	}
+
+	/* ---------- getting in: the setup's steps, a mark and a label a row (hosts.css
+	   `.tn-hd-steps`, sized for a finger) */
+	.tnt-steps {
+		display: flex;
+		flex-direction: column;
+		align-self: stretch;
+		gap: 2px;
+		margin: 0 var(--tnt-in);
+		padding: 0;
+		list-style: none;
+		text-align: left;
+		&[hidden] {
+			display: none;
+		}
+	}
+	.tnt-stp {
+		display: flex;
+		align-items: flex-start;
+		gap: 12px;
+		min-height: var(--tp-row, 44px);
+		padding: 10px 0;
+		box-sizing: border-box;
+		.mk {
+			position: relative;
+			display: grid;
+			place-items: center;
+			flex: none;
+			width: 22px;
+			height: 22px;
+			border-radius: 50%;
+			box-sizing: border-box;
+			box-shadow: inset 0 0 0 1.5px var(--l3);
+			transition:
+				background 0.2s var(--ease),
+				box-shadow 0.2s var(--ease);
+			.ico {
+				display: none;
+				width: 14px;
+				height: 14px;
+				stroke-width: 2;
+			}
+		}
+		.tx {
+			display: flex;
+			flex-direction: column;
+			gap: 2px;
+			min-width: 0;
+		}
+		.lb {
+			font: var(--tp-text, 15px) / 22px var(--sans);
+			letter-spacing: -0.02em;
+			color: var(--t3);
+		}
+		.nt {
+			font: var(--tp-meta, 13px) / 18px var(--sans);
+			color: var(--t3);
+			overflow-wrap: anywhere;
+			&[hidden] {
+				display: none;
+			}
+		}
+		&.done {
+			.lb {
+				color: var(--t2);
+			}
+			.mk {
+				color: var(--ok-ink);
+				background: var(--ok-tint);
+				box-shadow: none;
+				.ico {
+					display: block;
+				}
+			}
+		}
+		&.act {
+			.lb {
+				font-weight: 500;
+				color: var(--t1);
+			}
+			.mk {
+				box-shadow: inset 0 0 0 1.5px var(--accent-border);
+				&::after {
+					content: '';
+					position: absolute;
+					inset: 0;
+					box-sizing: border-box;
+					border-radius: 50%;
+					border: 1.5px solid var(--accent);
+					border-right-color: transparent;
+					border-bottom-color: transparent;
+					animation: tntSpin 0.8s linear infinite;
+				}
+			}
+		}
+		&.pend {
+			opacity: 0.55;
+		}
+	}
+
+	/* ---------- busy: a quiet ring, never a bar or a label */
+	.tnt-busy {
+		display: grid;
+		place-items: center;
+		align-self: center;
+		height: var(--tp-row, 44px);
+		&[hidden] {
+			display: none;
+		}
+	}
+	.tnt-spin {
+		width: 20px;
+		height: 20px;
+		border: 2px solid var(--l3);
+		border-top-color: var(--t2);
+		border-radius: 50%;
+		animation: tntSpin 0.8s linear infinite;
+	}
+
+	/* ---------- the buttons: the sheet's foot, or the dialog's bottom */
+	.tnt-foot {
+		flex: 1;
+		display: flex;
+		gap: 10px;
+		box-sizing: border-box;
+		max-width: 480px;
+		margin: 0 auto;
+		> button {
+			flex: 1;
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			gap: 8px;
+			min-width: 0;
+			white-space: nowrap;
+			.ico {
+				flex: none;
+				width: 18px;
+				height: 18px;
+			}
+			> span {
+				min-width: 0;
+				overflow: hidden;
+				text-overflow: ellipsis;
+			}
+		}
+		/* the answer outweighs the way out beside it, and trails it */
+		&:not(.stack) > .lead {
+			flex: 1.6;
+			order: 1;
+		}
+		&.stack {
+			flex-direction: column;
+			> button {
+				flex: none;
+			}
+		}
+	}
+	.tnt-btn {
+		height: 50px;
+		padding: 0 14px;
+		border-radius: var(--ctl-r-touch, 8px);
+		background: var(--fill-2);
+		font: 500 16px/20px var(--sans);
+		color: var(--t1);
+		&.lead {
+			background: var(--accent-fill);
+			font-weight: 600;
+			color: #fff;
+			&:hover {
+				background: var(--accent-fill-hover);
+			}
+			&:active {
+				background: var(--accent-fill-press);
+			}
+		}
+	}
+
+	/* ---------- in the dialog: the card holds the page and the bar one above the other */
+	.tn-host-dialog {
+		.tnt {
+			padding-top: 20px;
+		}
+		.tnt-foot {
+			max-width: none;
+			margin: 0;
+			padding: 8px var(--tnt-in, 20px) 20px;
+		}
+		.tnt-btn {
+			height: 40px;
+		}
+	}
+}
+
+@scope (html.tn-phone) {
+	/* the sheet's insets: what its rows and sections use */
+	.ps-sheet {
+		.tnt {
+			--tnt-in: calc(var(--ps-card-in) + 16px);
+			--tnt-edge: calc(var(--ps-card-in) + 14px);
+		}
+		.tnt-foot {
+			max-width: 480px;
+		}
+	}
+
+	/* ---------- the Hosts page's Tailscale rows */
+	.tnt-av.hp-av {
+		background: var(--fill-3);
+		box-shadow: none;
+		color: var(--t2);
+		.ico {
+			width: 22px;
+			height: 22px;
+		}
+	}
+	/* the section's last row ("Sign in to another tailnet") follows a swipeable one */
+	.hp-group > .ph-sw + .ps-row::before {
+		content: '';
+		position: absolute;
+		z-index: 2;
+		top: 0;
+		left: 64px;
+		right: 0;
+		height: 1px;
+		background: var(--l1);
+	}
+}
+
+@keyframes tntSpin {
+	to {
+		transform: rotate(360deg);
+	}
+}

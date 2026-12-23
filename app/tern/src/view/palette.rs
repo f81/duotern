@@ -2018,11 +2018,11 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 			},
 			#[cfg(desktop)]
 			Command::RestartToUpdate => {
-				super::update::pending(app).map_or_default(crate::update::Release::label)
+				super::update::pending(app).map_or_default(crate::builds::Release::label)
 			},
 			#[cfg(desktop)]
 			Command::GoBackToPreviousVersion => {
-				super::update::way_back(app).map_or_default(crate::update::Release::label)
+				super::update::way_back(app).map_or_default(crate::builds::Release::label)
 			},
 			_ => String::new(),
 		};

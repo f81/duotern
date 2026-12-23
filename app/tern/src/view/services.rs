@@ -46,6 +46,13 @@ pub(crate) enum Capability {
 	Caps,
 	#[cfg(native)]
 	Find,
+	/// What the process's tailnet nodes and a computer's setup over one
+	/// reported.
+	#[cfg(native)]
+	Tailnet,
+	/// What was touched on the lower of two screens.
+	#[cfg(native)]
+	Duo,
 	#[cfg(native)]
 	Hosts,
 	Open,

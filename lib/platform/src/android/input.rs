@@ -14,11 +14,13 @@ use stencil_input::Held;
 use super::{
 	State,
 	gesture::{Fingers, Touch},
-	ime,
+	ime, second,
 };
 use crate::{
-	Code, Event, Key, Keymap, Modifiers, Pointer, PointerButton, PointerType, ScrollPhase, Vec2,
+	Code, Event, GamepadButton, GamepadEvent, Key, Keymap, Modifiers, Pointer, PointerButton,
+	PointerType, ScrollPhase, Vec2,
 	conventions::{self, Binding, MultiClick, Press, TextInput},
+	gamepad::Axes,
 	keycodes, menu,
 };
 
@@ -102,13 +104,39 @@ pub fn motion(state: &State, motion: &MotionEvent<'_>) -> Vec<(Event, f64)> {
 	if actor.tool_type() == ToolType::Mouse {
 		return mouse(state, motion, &actor, time);
 	}
+	touches(state, &second::Touches {
+		time,
+		action: motion.action(),
+		index,
+		contacts: motion.pointers().map(contact).collect(),
+	})
+}
+
+/// `pointer` as [`touches`] reads it.
+fn contact(pointer: Contact<'_>) -> second::Contact {
+	second::Contact {
+		id:       pointer.pointer_id(),
+		tool:     pointer.tool_type(),
+		x:        pointer.x(),
+		y:        pointer.y(),
+		pressure: pointer.pressure(),
+	}
+}
+
+/// The events of `motion`'s fingers and styluses on either screen, each with
+/// when it happened.
+pub fn touches(state: &State, motion: &second::Touches) -> Vec<(Event, f64)> {
+	let time = motion.time;
+	let Some(actor) = motion.contacts.get(motion.index) else {
+		return Vec::new();
+	};
 	let mut fingers = state.fingers.borrow_mut();
 	let mut edge = state.edge_touch.borrow_mut();
 	// Held touches go first once the system declined them; Cancel drops them.
-	match motion.action() {
+	match motion.action {
 		MotionAction::Down => {
-			let touch = touch(state, &actor, time, true);
-			if actor.tool_type() == ToolType::Finger && system_back_edge(state, actor.x()) {
+			let touch = touch(state, actor, time, true);
+			if actor.tool == ToolType::Finger && system_back_edge(state, actor.x) {
 				*edge = Some(EdgeTouch { down: touch, moves: Vec::new(), swiping: false });
 				return Vec::new();
 			}
@@ -116,15 +144,16 @@ pub fn motion(state: &State, motion: &MotionEvent<'_>) -> Vec<(Event, f64)> {
 			at(fingers.down(touch), time)
 		},
 		MotionAction::PointerDown => {
-			let touch = touch(state, &actor, time, true);
+			let touch = touch(state, actor, time, true);
 			let mut events = EdgeTouch::release(&mut edge, &mut fingers);
 			events.extend(at(fingers.down(touch), time));
 			events
 		},
 		MotionAction::Move => {
 			let samples: Vec<Touch> = motion
-				.pointers()
-				.map(|contact| touch(state, &contact, time, false))
+				.contacts
+				.iter()
+				.map(|contact| touch(state, contact, time, false))
 				.collect();
 			if let Some(held) = edge.as_mut() {
 				let vertical = held.vertical(&samples);
@@ -139,7 +168,7 @@ pub fn motion(state: &State, motion: &MotionEvent<'_>) -> Vec<(Event, f64)> {
 			events
 		},
 		MotionAction::Up | MotionAction::PointerUp => {
-			let touch = touch(state, &actor, time, false);
+			let touch = touch(state, actor, time, false);
 			let mut events = EdgeTouch::release(&mut edge, &mut fingers);
 			events.extend(at(fingers.up(&touch), time));
 			events
@@ -149,8 +178,8 @@ pub fn motion(state: &State, motion: &MotionEvent<'_>) -> Vec<(Event, f64)> {
 				return Vec::new();
 			}
 			let mut events = Vec::new();
-			for contact in motion.pointers() {
-				events.extend(fingers.cancel(key_of(&contact)));
+			for contact in &motion.contacts {
+				events.extend(fingers.cancel(key_of(contact)));
 			}
 			at(events, time)
 		},
@@ -158,10 +187,88 @@ pub fn motion(state: &State, motion: &MotionEvent<'_>) -> Vec<(Event, f64)> {
 	}
 }
 
+/// The controller's axes in joystick motion `motion`.
+pub fn axes(motion: &MotionEvent<'_>) -> Axes {
+	let pointer = motion.pointer_at_index(0);
+	let axis = |axis| pointer.axis_value(axis);
+	// Pads report their right stick as Z and RZ, and analog triggers under
+	// either name.
+	Axes {
+		left:     Vec2::new(axis(Axis::X), axis(Axis::Y)),
+		right:    Vec2::new(axis(Axis::Z), axis(Axis::Rz)),
+		hat:      Vec2::new(axis(Axis::HatX), axis(Axis::HatY)),
+		triggers: [
+			axis(Axis::Ltrigger).max(axis(Axis::Brake)),
+			axis(Axis::Rtrigger).max(axis(Axis::Gas)),
+		],
+	}
+}
+
+/// What the controller's sticks, hat and analog triggers, now at `axes`,
+/// changed.
+pub fn sticks(state: &State, axes: &Axes) -> Vec<GamepadEvent> {
+	let mut events = Vec::new();
+	state
+		.pad
+		.borrow_mut()
+		.motion(axes, |event| events.push(event));
+	events
+}
+
+/// Delivers the change when key `code`, from a device of `source`, is a
+/// controller button; whether the app takes the controller's.
+fn pad_key(
+	state: &State,
+	code: Keycode,
+	source: u32,
+	down: bool,
+	repeat: bool,
+	dispatch: &mut impl FnMut(Event) -> bool,
+) -> bool {
+	/// `AINPUT_SOURCE_GAMEPAD`, whose class bits every key source has.
+	const GAMEPAD: u32 = 0x401;
+	let Some(button) = gamepad_button(code, source & GAMEPAD == GAMEPAD) else {
+		return false;
+	};
+	let change = state.pad.borrow_mut().key(button, down, repeat);
+	if let Some(change) = change {
+		state.pad_taken.set(dispatch(Event::Gamepad(change)));
+	}
+	state.pad_taken.get()
+}
+
+/// The controller button of key `code` from a device that is (`pad`) a
+/// controller: a keyboard's arrow keys share the directional pad's codes.
+const fn gamepad_button(code: Keycode, pad: bool) -> Option<GamepadButton> {
+	Some(match code {
+		Keycode::ButtonA => GamepadButton::A,
+		Keycode::ButtonB => GamepadButton::B,
+		Keycode::ButtonX => GamepadButton::X,
+		Keycode::ButtonY => GamepadButton::Y,
+		Keycode::ButtonL1 => GamepadButton::L1,
+		Keycode::ButtonR1 => GamepadButton::R1,
+		Keycode::ButtonL2 => GamepadButton::L2,
+		Keycode::ButtonR2 => GamepadButton::R2,
+		Keycode::ButtonThumbl => GamepadButton::L3,
+		Keycode::ButtonThumbr => GamepadButton::R3,
+		Keycode::ButtonSelect => GamepadButton::Select,
+		Keycode::ButtonStart => GamepadButton::Start,
+		Keycode::DpadUp if pad => GamepadButton::Up,
+		Keycode::DpadDown if pad => GamepadButton::Down,
+		Keycode::DpadLeft if pad => GamepadButton::Left,
+		Keycode::DpadRight if pad => GamepadButton::Right,
+		_ => return None,
+	})
+}
+
 /// Whether a finger landing at window x `x` is inside the system Back
 /// gesture's insets, which the activity pushes whenever they change. With
-/// button navigation they are zero and app edge drags start at once.
+/// button navigation they are zero and app edge drags start at once. The
+/// panel on the other screen keeps the gesture out.
 fn system_back_edge(state: &State, x: f32) -> bool {
+	if state.services.is_none() {
+		return false;
+	}
 	let [left, right] = ime::back_insets();
 	x < left as f32 || x >= state.surface_size.get()[0] as f32 - right as f32
 }
@@ -173,15 +280,15 @@ fn at(events: Vec<Event>, time: f64) -> Vec<(Event, f64)> {
 
 /// The gesture recognizer's key of `contact`: its pointer id, stable while
 /// it touches.
-fn key_of(contact: &Contact<'_>) -> usize {
-	usize::try_from(contact.pointer_id()).unwrap_or_default()
+fn key_of(contact: &second::Contact) -> usize {
+	usize::try_from(contact.id).unwrap_or_default()
 }
 
 /// `contact` as the gesture recognizer's touch; a landing one (`down`)
 /// counts its multi-tap.
-fn touch(state: &State, contact: &Contact<'_>, time: f64, down: bool) -> Touch {
-	let pos = state.point(contact.x(), contact.y());
-	let kind = match contact.tool_type() {
+fn touch(state: &State, contact: &second::Contact, time: f64, down: bool) -> Touch {
+	let pos = state.point(contact.x, contact.y);
+	let kind = match contact.tool {
 		ToolType::Stylus | ToolType::Eraser => PointerType::Pen,
 		_ => PointerType::Touch,
 	};
@@ -202,7 +309,7 @@ fn touch(state: &State, contact: &Contact<'_>, time: f64, down: bool) -> Touch {
 		key: key_of(contact),
 		pos,
 		kind,
-		pressure: contact.pressure().clamp(0.0, 1.0),
+		pressure: contact.pressure.clamp(0.0, 1.0),
 		tilt: Vec2::ZERO,
 		clicks,
 		time,
@@ -321,6 +428,32 @@ struct Stroke {
 	unshifted: Option<char>,
 }
 
+/// A key or controller button of the panel on the other screen.
+pub(super) struct PanelKey {
+	pub key:    VirtualKey,
+	/// The device's `InputDevice` source.
+	pub source: u32,
+	/// The key's place on its keyboard.
+	pub scan:   u32,
+}
+
+/// Handles a key the panel on the other screen got, as [`key`] does the
+/// activity's window's.
+pub(super) fn panel_key(
+	state: &State,
+	press: PanelKey,
+	mut dispatch: impl FnMut(Event) -> bool,
+) -> bool {
+	let PanelKey { key, source, scan } = press;
+	if pad_key(state, key.code, source, key.down, key.repeat, &mut dispatch) {
+		return true;
+	}
+	let unshifted = (!key.meta.shift_on() && !key.meta.caps_lock_on())
+		.then_some(key.typed)
+		.flatten();
+	stroke(state, Stroke { key, scan, unshifted }, dispatch)
+}
+
 /// Dispatches an IME key through the same shortcuts and editing rules as
 /// a physical key, without putting it behind a second input queue.
 pub(super) fn virtual_key(
@@ -334,15 +467,21 @@ pub(super) fn virtual_key(
 	stroke(state, Stroke { key, scan: 0, unshifted }, dispatch)
 }
 
-/// Handles key event `event`, dispatching through `dispatch`: the
-/// [`Event::Key`] first, then (unconsumed) the window menu's accelerators,
-/// the editing conventions and, with text input on, the character it types.
-/// Returns whether anything took it; an untaken Back goes to the system.
+/// Handles key event `event`, dispatching through `dispatch`: a controller
+/// button's [`Event::Gamepad`]; of what that leaves, the [`Event::Key`]
+/// first, then (unconsumed) the window menu's accelerators, the editing
+/// conventions and, with text input on, the character it types. Returns
+/// whether anything took it; an untaken Back goes to the system.
+///
+/// With `panel` on the other screen, a button the system lets go is still
+/// held when the focus only moved there: the panel hears it come up, and
+/// losing the focus altogether releases it.
 pub fn key(
 	state: &State,
 	activity: &AndroidApp,
 	event: &KeyEvent<'_>,
-	dispatch: impl FnMut(Event) -> bool,
+	panel: bool,
+	mut dispatch: impl FnMut(Event) -> bool,
 ) -> bool {
 	let down = match event.action() {
 		KeyAction::Down => true,
@@ -350,6 +489,14 @@ pub fn key(
 		_ => return false,
 	};
 	let code = event.key_code();
+	let source = u32::from(event.source());
+	let moved = panel && !down && event.flags().cancelled();
+	if moved && state.pad_taken.get() && gamepad_button(code, true).is_some() {
+		return true;
+	}
+	if pad_key(state, code, source, down, event.repeat_count() > 0, &mut dispatch) {
+		return true;
+	}
 	let meta = event.meta_state();
 	// A layout's key character map has no character for most chords with
 	// Ctrl, Alt or Meta (it answers 0): such a chord is its key's character

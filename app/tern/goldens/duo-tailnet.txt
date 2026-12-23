@@ -1,0 +1,85 @@
+# Adding a computer from Tailscale, step by step: what is to be scanned, typed
+# or told above, and what to press below. Nothing real happens; the words
+# `tailnet …` stage each step.
+speech access ready
+duo on
+phone no-host
+size 833 468 2.30625
+target lower
+size 640 480 2
+target main
+tailnet sign-in
+wait 600
+shot duo-tailnet-wait-upper
+target lower
+shot duo-tailnet-wait
+target main
+tailnet sign-in "https://login.tailscale.com/a/1a2b3c4d5e6f"
+wait 600
+shot duo-tailnet-sign-in-upper
+target lower
+shot duo-tailnet-sign-in
+target main
+tailnet approval example.ts.net
+wait 600
+shot duo-tailnet-approval-upper
+target lower
+shot duo-tailnet-approval
+target main
+tailnet on me@example.com example.ts.net
+tailnet machine spark linux 192.0.2.2
+tailnet machine studio macOS 192.0.2.3
+tailnet machine desk windows 192.0.2.4
+tailnet machine nas linux 192.0.2.5
+tailnet machine laptop macOS 192.0.2.6 offline
+tailnet machine old-pc windows 192.0.2.7 offline
+wait 600
+shot duo-tailnet-machines-upper
+target lower
+shot duo-tailnet-machines
+target main
+gamepad down
+gamepad down
+gamepad down
+gamepad down
+gamepad down
+wait 600
+shot duo-tailnet-cursor-upper
+target lower
+shot duo-tailnet-cursor
+target main
+tailnet join spark
+tailnet step install "Downloading Tern 1.0.2 on spark…"
+wait 600
+shot duo-tailnet-joining-upper
+target lower
+shot duo-tailnet-joining
+target main
+tailnet ask user
+wait 600
+shot duo-tailnet-account-upper
+target lower
+shot duo-tailnet-account
+target main
+tailnet ask password me
+wait 600
+shot duo-tailnet-password-upper
+target lower
+shot duo-tailnet-password
+target main
+# the strip a password keyboard leaves
+size 833 172 2.30625
+wait 600
+shot duo-tailnet-password-typing
+size 833 468 2.30625
+tailnet ask browse "https://login.tailscale.com/a/check7f3e9"
+wait 600
+shot duo-tailnet-confirm-upper
+target lower
+shot duo-tailnet-confirm
+target main
+tailnet failed "spark doesn't take SSH logins yet. Run tailscale set --ssh there, or turn this on in Tern there: Settings › Hosts › Let my Tailscale devices in."
+wait 600
+shot duo-tailnet-failed-upper
+target lower
+shot duo-tailnet-failed

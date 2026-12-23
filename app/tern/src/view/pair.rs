@@ -48,6 +48,10 @@ fn ask(app: &mut Tern, link: Link, url: &str) {
 	if super::phone::client(app) {
 		super::phone::apply(app);
 	}
+	#[cfg(native)]
+	if app.is_duo() {
+		return super::duo::pair(app, link);
+	}
 	if super::phone::on(app) {
 		super::scan::confirm(app, url.to_owned());
 	} else {

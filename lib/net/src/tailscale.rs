@@ -1,5 +1,6 @@
-//! Tailscale: who a tailnet peer is (`whois`) and which peers there are
-//! (`status`), from tailscaled's `LocalAPI`, else from the `tailscale` CLI.
+//! Tailscale: who a tailnet peer is (`whois`), which peers there are
+//! (`status`) and whose this machine's own node is ([`own_login`]), from
+//! tailscaled's `LocalAPI`, else from the `tailscale` CLI.
 //!
 //! The `LocalAPI` is a Unix socket on Linux and with the open-source daemon
 //! on macOS; the macOS app serves it on a loopback port behind a token
@@ -102,6 +103,10 @@ pub enum Error {
 	/// The `whois` answer names neither a login nor a tag.
 	#[error("{}", tr!("tailscale.no_principal"))]
 	NoPrincipal,
+	/// This machine's Tailscale is installed but not connected to its
+	/// tailnet.
+	#[error("{}", tr!("tailscale.not_running"))]
+	NotRunning,
 }
 
 /// Why one `LocalAPI` or CLI gave no usable answer.
@@ -213,30 +218,47 @@ fn parse_whois(v: &Value) -> Result<Whois, Error> {
 		.as_array()
 		.and_then(|t| t.first())
 		.and_then(Value::as_str);
-	let login = v["UserProfile"]["LoginName"]
-		.as_str()
-		.filter(|l| !l.is_empty() && *l != "tagged-devices");
+	let login = v["UserProfile"]["LoginName"].as_str().and_then(person);
 	let principal = tag.or(login).ok_or(Error::NoPrincipal)?.to_owned();
 	Ok(Whois { principal, node })
+}
+
+/// `login` when it is a person's: tagged nodes share one that is nobody's.
+fn person(login: &str) -> Option<&str> {
+	Some(login).filter(|login| !login.is_empty() && *login != "tagged-devices")
 }
 
 /// A tailnet node, from `status`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Node {
+	/// Its stable ID (`ID`), which names it as long as it is on the tailnet.
+	pub id:     String,
 	/// Its short host name (`DNSName` up to the first dot).
 	pub name:   String,
 	/// Its `MagicDNS` name, without the trailing dot.
 	pub dns:    String,
-	/// Its first tailnet address.
+	/// Its first tailnet address ([`Self::ips`]' first).
 	pub ip:     Option<IpAddr>,
+	/// All its tailnet addresses, IPv4 first.
+	pub ips:    Vec<IpAddr>,
 	/// Its OS as Tailscale reports it.
 	pub os:     String,
 	/// Online now.
 	pub online: bool,
-	/// Its owner's login.
+	/// Its owner's login as `status` has it ([`Self::owner`]).
 	pub login:  String,
 	/// Its tags.
 	pub tags:   Vec<String>,
+	/// The host keys of its Tailscale SSH server (`sshHostKeys`, in the
+	/// `authorized_keys` format); none when it runs no such server.
+	pub ssh:    Vec<String>,
+}
+
+impl Node {
+	/// The person it belongs to; `None` for a tagged one.
+	pub fn owner(&self) -> Option<&str> {
+		person(&self.login)
+	}
 }
 
 /// The tailnet's other nodes.
@@ -245,7 +267,39 @@ pub struct Node {
 /// When neither the `LocalAPI` nor the CLI answers.
 pub fn peers() -> Result<Vec<Node>, Error> {
 	let _span = tracing::debug_span!("tailscale_peers").entered();
-	ask("/localapi/v0/status", &["status", "--json"]).map(|v| parse_status(&v))
+	ask("/localapi/v0/status", &["status", "--json"]).map(|v| nodes(&v))
+}
+
+/// The login this machine's own node belongs to (`Self.UserID` among the
+/// status' `User`s); `None` when the node has none of its own: a tagged
+/// node belongs to its tags, not to a person.
+///
+/// # Errors
+/// When neither the `LocalAPI` nor the CLI answers ([`ask`]), or
+/// Tailscale is not connected ([`Error::NotRunning`]).
+pub fn own_login() -> Result<Option<String>, Error> {
+	let _span = tracing::debug_span!("tailscale_own_login").entered();
+	let status = ask("/localapi/v0/status", &["status", "--json"])?;
+	if status["BackendState"]
+		.as_str()
+		.is_some_and(|state| state != "Running")
+	{
+		return Err(Error::NotRunning);
+	}
+	Ok(own(&status))
+}
+
+/// The login of `status`' own node, none when it is tagged or names none.
+fn own(status: &Value) -> Option<String> {
+	let me = &status["Self"];
+	if me["Tags"].as_array().is_some_and(|tags| !tags.is_empty()) {
+		return None;
+	}
+	me["UserID"]
+		.as_u64()
+		.and_then(|id| status["User"][id.to_string()]["LoginName"].as_str())
+		.and_then(person)
+		.map(ToOwned::to_owned)
 }
 
 /// The tailnet's other nodes that carry `tag` (`tag:omp`): the machines an
@@ -265,8 +319,8 @@ fn tagged(nodes: Vec<Node>, tag: &str) -> Vec<Node> {
 		.collect()
 }
 
-/// A `status` answer's peers.
-fn parse_status(v: &Value) -> Vec<Node> {
+/// A `status` answer's peers, by name.
+pub fn nodes(v: &Value) -> Vec<Node> {
 	let users = &v["User"];
 	let Some(peers) = v["Peer"].as_object() else {
 		return Vec::new();
@@ -291,20 +345,31 @@ fn parse_status(v: &Value) -> Vec<Node> {
 				.map(|id| &users[id.to_string()]["LoginName"])
 				.and_then(Value::as_str)
 				.unwrap_or_default();
+			let strings = |list: &Value| -> Vec<String> {
+				list.as_array().map_or_default(|items| {
+					items
+						.iter()
+						.filter_map(|item| Some(item.as_str()?.to_owned()))
+						.collect()
+				})
+			};
+			let mut ips: Vec<IpAddr> = p["TailscaleIPs"].as_array().map_or_default(|ips| {
+				ips.iter()
+					.filter_map(|ip| ip.as_str()?.parse().ok())
+					.collect()
+			});
+			ips.sort_by_key(IpAddr::is_ipv6);
 			Node {
+				id: p["ID"].as_str().unwrap_or_default().to_owned(),
 				name,
 				dns,
-				ip: p["TailscaleIPs"]
-					.as_array()
-					.and_then(|ips| ips.iter().find_map(|ip| ip.as_str()?.parse().ok())),
+				ip: ips.first().copied(),
+				ips,
 				os: p["OS"].as_str().unwrap_or_default().to_owned(),
 				online: p["Online"].as_bool().unwrap_or(false),
 				login: login.to_owned(),
-				tags: p["Tags"].as_array().map_or_default(|t| {
-					t.iter()
-						.filter_map(|t| Some(t.as_str()?.to_owned()))
-						.collect()
-				}),
+				tags: strings(&p["Tags"]),
+				ssh: strings(&p["sshHostKeys"]),
 			}
 		})
 		.collect();
@@ -756,21 +821,45 @@ mod tests {
 	fn status_lists_peers_with_their_owners() {
 		let json = br#"{
 			"Peer": {
-				"nodekey:b": {"DNSName":"server.tail1.ts.net.","HostName":"Server","TailscaleIPs":["100.64.0.2","fd7a:115c:a1e0::2"],"OS":"linux","Online":true,"UserID":7,"Tags":["tag:tern"]},
+				"nodekey:b": {"ID":"n7","DNSName":"server.tail1.ts.net.","HostName":"Server","TailscaleIPs":["fd7a:115c:a1e0::2","100.64.0.2"],"OS":"linux","Online":true,"UserID":7,"Tags":["tag:tern"],"sshHostKeys":["ssh-ed25519 AAAAC3Nza server"]},
 				"nodekey:a": {"DNSName":"","HostName":"phone","TailscaleIPs":[],"OS":"iOS","Online":false,"UserID":7}
 			},
 			"User": {"7": {"LoginName":"me@github"}}
 		}"#;
-		let nodes = parse_status(&super::json(json).expect("parses"));
+		let nodes = super::nodes(&super::json(json).expect("parses"));
 		assert_eq!(nodes.len(), 2);
 		assert_eq!((nodes[0].name.as_str(), nodes[0].ip, nodes[0].online), ("phone", None, false));
+		assert!(nodes[0].ips.is_empty() && nodes[0].ssh.is_empty() && nodes[0].id.is_empty());
 		let server = &nodes[1];
 		assert_eq!(
 			(server.name.as_str(), server.dns.as_str(), server.login.as_str()),
 			("server", "server.tail1.ts.net", "me@github")
 		);
-		assert_eq!(server.ip, Some("100.64.0.2".parse().expect("ip")));
+		assert_eq!(server.id, "n7");
+		assert_eq!(server.ip, Some("100.64.0.2".parse().expect("ip")), "IPv4 first");
+		assert_eq!(
+			server.ips,
+			["100.64.0.2", "fd7a:115c:a1e0::2"].map(|ip| ip.parse::<IpAddr>().expect("ip")),
+			"every address, IPv4 first"
+		);
 		assert_eq!(server.tags, vec![String::from("tag:tern")]);
+		assert_eq!(server.ssh, vec![String::from("ssh-ed25519 AAAAC3Nza server")]);
+	}
+
+	#[test]
+	fn the_own_login_is_the_logged_in_owner_of_an_untagged_node() {
+		let status = |me: &str| {
+			let json = format!(
+				r#"{{"BackendState":"Running","Self":{me},"User":{{"7":{{"LoginName":"me@github"}},"9":{{"LoginName":"tagged-devices"}}}}}}"#
+			);
+			own(&super::json(json.as_bytes()).expect("parses"))
+		};
+		assert_eq!(status(r#"{"UserID":7}"#).as_deref(), Some("me@github"));
+		assert_eq!(status(r#"{"UserID":7,"Tags":[]}"#).as_deref(), Some("me@github"));
+		assert_eq!(status(r#"{"UserID":7,"Tags":["tag:ci"]}"#), None, "a tagged node has no owner");
+		assert_eq!(status(r#"{"UserID":9}"#), None, "tagged-devices is nobody");
+		assert_eq!(status(r#"{"UserID":8}"#), None, "an unknown user is nobody");
+		assert_eq!(status("null"), None, "no node of its own");
 	}
 
 	#[test]
@@ -783,13 +872,13 @@ mod tests {
 				"d": {"DNSName":"phone.ts.net."}
 			}
 		}"#;
-		let nodes = parse_status(&super::json(json).expect("parses"));
+		let nodes = super::nodes(&super::json(json).expect("parses"));
 		let names: Vec<String> = tagged(nodes, "tag:omp")
 			.into_iter()
 			.map(|n| n.name)
 			.collect();
 		assert_eq!(names, ["mesh-a", "mesh-c"], "exact tags only, in order");
-		let nodes = parse_status(&super::json(json).expect("parses"));
+		let nodes = super::nodes(&super::json(json).expect("parses"));
 		assert!(tagged(nodes, "tag:none").is_empty());
 	}
 }

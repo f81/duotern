@@ -48,6 +48,8 @@ pub(crate) fn register_shaders() {
 		super::clawdi::Commands,
 		#[cfg(native)]
 		stencil_webview::WebViews,
+		#[cfg(native)]
+		super::duo::Screens::default(),
 		#[cfg(all(feature = "devtools", native))]
 		stencil_devtools::Devtools::new().shortcut(false),
 		stencil_window::system::Integration,

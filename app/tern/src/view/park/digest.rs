@@ -1,13 +1,14 @@
-//! What a parked pane's card says ([`Digest`]): where its plan stands, what
+//! What a parked pane's card, or an agent's tile on two screens
+//! ([`crate::view::duo`]), says ([`Digest`]): where its plan stands, what
 //! it does now or waits on, the trail of its tool calls, how full its
 //! context is and which folders it edited.
 //!
 //! An agent's chat document says most of it ([`Chat`], read once per version
-//! of the document): the todo list its dock shows (else the transcript's
-//! last), its tool calls in order, the reply it ended on, the context meter
-//! of its composer and the files its tools changed. The pane says the rest:
-//! its standing ([`Group`]), what its program reports and, for a shell, the
-//! commands it ran.
+//! of the document, [`Reads`]): the todo list its dock shows (else the
+//! transcript's last), its tool calls in order, the reply it ended on, the
+//! context meter of its composer and the files its tools changed. The pane says
+//! the rest: its standing ([`Group`]), what its program reports and, for a
+//! shell, the commands it ran.
 //!
 //! Edits are what the document's tools say they changed: a file changed by a
 //! command (`sed`, `git checkout`) is not known here, and neither are the
@@ -27,7 +28,7 @@ use stencil_term::{
 	ProgressState,
 	status::Blocker,
 	surface::{
-		Document, Kind, Node,
+		Document, EpochId, Kind, Node,
 		part::{self, Chat as Part},
 	},
 };
@@ -50,7 +51,7 @@ const READS: [&str; 9] =
 
 /// One todo of a plan, as its box shows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Step {
+pub(in crate::view) enum Step {
 	/// Done, or dropped.
 	Done,
 	/// Under way.
@@ -61,7 +62,7 @@ pub(super) enum Step {
 
 /// An agent's todo list.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct Plan {
+pub(in crate::view) struct Plan {
 	/// Every todo, in order.
 	pub steps: Vec<Step>,
 	/// The todo under way, else the next one, else `All done`.
@@ -77,7 +78,7 @@ impl Plan {
 
 /// How far a tool call reaches: the height of its tick.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Reach {
+pub(in crate::view) enum Reach {
 	/// It looked something up.
 	Read,
 	/// It ran something.
@@ -88,7 +89,7 @@ pub(super) enum Reach {
 
 /// How a tool call went.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Went {
+pub(in crate::view) enum Went {
 	/// It finished.
 	Well,
 	/// It failed.
@@ -99,7 +100,7 @@ pub(super) enum Went {
 
 /// One tool call on a trail (a shell's: one command).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Tick {
+pub(in crate::view) struct Tick {
 	/// How far it reached.
 	pub reach: Reach,
 	/// How it went.
@@ -116,7 +117,7 @@ struct Edit {
 
 /// A folder on a card's changes receipt.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Folder {
+pub(in crate::view) struct Folder {
 	/// The directory, relative to the pane where possible.
 	pub label:   String,
 	/// Lines added by the pane's tools.
@@ -127,7 +128,7 @@ pub(super) struct Folder {
 
 /// The two folders with the most line changes, and a count of the rest.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Receipt {
+pub(in crate::view) struct Receipt {
 	/// Folders in order of decreasing changes, ties by path.
 	pub folders: Vec<Folder>,
 	/// How many folders did not fit in the receipt.
@@ -192,7 +193,7 @@ enum Latest {
 
 /// What an agent's chat says, read once per version of its document.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(super) struct Chat {
+struct Chat {
 	/// Its todo list.
 	plan:    Plan,
 	/// Its last [`TRAIL`] tool calls, oldest first.
@@ -219,7 +220,7 @@ pub(super) struct Chat {
 impl Chat {
 	/// Reads chat document `doc` of an agent working in `cwd`, which its
 	/// tools' relative paths are under.
-	pub(super) fn read(doc: &Document, cwd: &Path) -> Self {
+	fn read(doc: &Document, cwd: &Path) -> Self {
 		let mut reading = Reading {
 			doc,
 			cwd,
@@ -255,6 +256,50 @@ impl Chat {
 		let cut = chat.trail.len().saturating_sub(TRAIL);
 		chat.trail.drain(..cut);
 		chat
+	}
+}
+
+/// The agents' chats, each read once per version of its document.
+#[derive(Default)]
+pub(in crate::view) struct Reads(HashMap<u64, Read>);
+
+/// What is kept of a pane's chat between reads.
+#[derive(Default)]
+struct Read {
+	/// The document epoch `chat` was read at.
+	epoch: Option<EpochId>,
+	/// Where its agent works.
+	cwd:   PathBuf,
+	/// What its chat says.
+	chat:  Chat,
+}
+
+impl Reads {
+	/// Pane `p`'s digest in session `s` at `now`; its chat is read again
+	/// only once its document or its agent's directory changed.
+	pub fn digest(&mut self, s: &Session, p: &Pane, now: Timestamp) -> Digest {
+		let Some(surface) = chat(p) else {
+			return Digest::of(s, p, None, now);
+		};
+		let doc = surface.doc();
+		let read = self.0.entry(p.id).or_default();
+		let epoch = doc.epoch();
+		if read.epoch != Some(epoch) || read.cwd != p.dir.path {
+			read.cwd.clone_from(&p.dir.path);
+			read.chat = Chat::read(doc, &read.cwd);
+			read.epoch = Some(epoch);
+		}
+		Digest::of(s, p, Some(&read.chat), now)
+	}
+
+	/// Forgets the panes `keep` does not hold.
+	pub fn retain(&mut self, keep: impl Fn(u64) -> bool) {
+		self.0.retain(|&pane, _| keep(pane));
+	}
+
+	/// Forgets every pane.
+	pub fn clear(&mut self) {
+		self.0.clear();
 	}
 }
 
@@ -579,7 +624,7 @@ fn timer(ms: i64) -> String {
 
 /// What a card shows of its pane.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct Digest {
+pub(in crate::view) struct Digest {
 	/// Its standing: the column it is dealt into.
 	pub group:   Group,
 	/// When it came into that state, when something says.
@@ -608,7 +653,7 @@ pub(super) struct Digest {
 impl Digest {
 	/// Pane `p`'s digest in session `s` at `now`; `read` is what its chat
 	/// says, when it shows one.
-	pub(super) fn of(s: &Session, p: &Pane, read: Option<&Chat>, now: Timestamp) -> Self {
+	fn of(s: &Session, p: &Pane, read: Option<&Chat>, now: Timestamp) -> Self {
 		let group = Group::of(p);
 		let since = p.signals.since.or_else(|| match group {
 			Group::Working => p.commands.run_mark.map(|(at, _)| at),

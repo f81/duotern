@@ -1,14 +1,23 @@
 //! Authentication on a connection's control stream: the client's Tailscale
 //! identity, or an SSH key that the policy and the user's `authorized_keys`
 //! both let in, and the operator's account of a refusal.
+//!
+//! A Tailscale identity counts only for a connection that came in directly
+//! over the Tailscale interface ([`over_tailscale`]), never through the
+//! relay, and only when the policy turns Tailscale on or, in a user's own
+//! service, while the user lets their Tailscale devices in: then the peer
+//! whose `whois` login is the login this machine's own node belongs to acts
+//! as that user. A tagged node counts on neither side (a peer's identity is
+//! then its tag, and a tagged own node has no login), and a lookup that
+//! fails admits nobody ([`identify`]).
 
-use std::{fmt, io, path::PathBuf, sync::Arc};
+use std::{fmt, io, net::IpAddr, path::PathBuf, sync::Arc};
 
 use noq::{RecvStream, SendStream};
 use stencil_net::{
-	Conn, Interfaces, Network,
+	Conn,
 	gate::PeerAddr,
-	policy::{self, Policy},
+	policy::{self, Origin, Policy},
 	proof, tailscale, tls,
 };
 use stencil_os::user::Account;
@@ -19,12 +28,15 @@ use super::{
 	accounts::{Accounts, admit_resolved},
 	connection::Authed,
 };
-use crate::daemon::{
-	identity::{Hop, Identity, Method, sanitize},
-	remote::{
-		pair, profile,
-		proto::{self, ClientMsg, Codec, ServerMsg},
+use crate::{
+	daemon::{
+		identity::{Hop, Identity, Method, sanitize},
+		remote::{
+			addresses, from_tailnet, pair, profile,
+			proto::{self, ClientMsg, Codec, ServerMsg},
+		},
 	},
+	settings::Settings,
 };
 
 /// Keys a client may offer.
@@ -80,19 +92,33 @@ pub(super) async fn authenticate(
 		pair_key(server, secret, keys.first().cloned()).await?;
 	}
 	let from = peer.origin();
-	// Tailscale only when the policy turns it on and the connection came in
-	// directly over the Tailscale interface (a tailnet source address alone
-	// can be spoofed from anywhere, Cloudflare Mesh included; relayed peers
-	// never count).
-	let tailnet = (tailscale
-		&& !peer.relayed()
-		&& policy.tailscale()
-		&& tailscale::is_tailnet(peer.remote.ip())
-		&& peer
-			.local
-			.and_then(|local| Interfaces::current().carrying(local))
-			== Some(Network::Tailscale))
-	.then_some(peer.remote);
+	// A user's own service (its built-in policy: no `--access`) takes, besides
+	// its keys, the owner's own Tailscale devices while the user lets them in.
+	let own_user = match &server.mode {
+		Mode::User { account, .. }
+			if !policy.tailscale() && matches!(policy.origin(), Origin::OwnKeys) =>
+		{
+			Some(account.name.clone())
+		},
+		_ => None,
+	};
+	// Tailscale only when the policy turns it on (or a user's own service its
+	// owner's devices) and the connection came in directly over the Tailscale
+	// interface (a tailnet source address alone can be spoofed from anywhere,
+	// Cloudflare Mesh included; relayed peers never count).
+	let direct =
+		tailscale && (policy.tailscale() || own_user.is_some()) && over_tailscale(peer, addresses);
+	// Read at each login, off the event loop: the setting is a file.
+	let own_user = match own_user {
+		Some(user) if direct => {
+			stencil_os::unblock(stencil_thread::Qos::User, Settings::saved_tailscale_devices)
+				.await
+				.map_err(|e| Cause::Handshake(e.to_string()))?
+				.then_some(user)
+		},
+		_ => None,
+	};
+	let tailnet = (direct && (policy.tailscale() || own_user.is_some())).then_some(peer.remote);
 	let lookup = if tailnet.is_some() {
 		Arc::clone(&server.connections.whois)
 			.try_acquire_owned()
@@ -104,28 +130,27 @@ pub(super) async fn authenticate(
 		attempt.tailscale = Some(String::from("whois: too many lookups in progress"));
 	}
 	if let (Some(permit), Some(remote)) = (lookup, tailnet) {
-		let (served, rules, asked) = (Arc::clone(server), policy.clone(), user.clone());
+		let (served, asked) = (Arc::clone(server), user.clone());
+		let (rules, own) = (policy.clone(), own_user.clone());
 		let whois = stencil_os::unblock(stencil_thread::Qos::User, move || {
-			let who = {
+			// Both lookups under the one permit, each bounded by
+			// `tailscale::TIMEOUT`.
+			let found = {
 				let _permit = permit;
-				tailscale::whois(remote)
+				identify(own.as_deref(), rules, || tailscale::whois(remote), tailscale::own_login)
 			};
-			who.map(|who| {
-				let accounts = served.accounts();
-				let target = asked.or_else(|| {
-					accounts.default_user(&rules, policy::Method::Tailscale, &who.principal)
-				});
-				let admitted = target.map(|u| {
-					let admitted = accounts.admit(&rules, policy::Method::Tailscale, &who.principal, &u);
-					(admitted, u)
-				});
-				(who, admitted)
+			found.map(|(who, rules)| {
+				let admitted = admit(served.accounts(), &rules, asked, &who.principal);
+				(who, admitted, rules)
 			})
 		})
 		.await
 		.map_err(|e| Cause::Handshake(e.to_string()))?;
 		match whois {
-			Ok((who, admitted)) => {
+			Ok((who, admitted, rules)) => {
+				if own_user.is_some() {
+					attempt.policy = Some(rules.describe());
+				}
 				let principal = sanitize(&who.principal);
 				match admitted {
 					Some((Ok(account), _)) => {
@@ -160,7 +185,7 @@ pub(super) async fn authenticate(
 					},
 				}
 			},
-			Err(error) => attempt.tailscale = Some(format!("whois: {error}")),
+			Err(error) => attempt.tailscale = Some(error),
 		}
 	}
 	// SSH keys: the first offered key that may act as the user and that
@@ -222,6 +247,62 @@ pub(super) async fn authenticate(
 	let principal = proof::ssh::principal(&key);
 	let hop = Hop::new(&principal, Method::SshKey, &from, &server.host, &account.name);
 	Ok(Authed { identity: Identity::chain(prior, hop), account, update, greeting, codec })
+}
+
+/// Whether `peer` came in directly, not through the relay, from another
+/// device over the Tailscale interface ([`from_tailnet`], which reads the
+/// interfaces `listing` only when the rest holds).
+pub(super) fn over_tailscale(
+	peer: &PeerAddr,
+	listing: impl FnOnce() -> Vec<(String, IpAddr)>,
+) -> bool {
+	!peer.relayed()
+		&& peer
+			.local
+			.is_some_and(|local| from_tailnet(peer.remote.ip(), local, listing))
+}
+
+/// Who the Tailscale peer is (`whois`) and the rules to admit it by: `rules`
+/// as they are, or, in a user's own service that lets their devices in
+/// (`own`: the user), those rules with the login of this machine's own node
+/// (`own_login`) acting as that user. A node of nobody's (a tagged one) has
+/// no login to match, so on it nobody gets in; a peer's tag is its
+/// identity ([`tailscale::Whois::principal`]), never the owner's login. `Err`
+/// says what failed, for the log. `own_login` is asked only when `own` is
+/// set, after `whois` answered.
+pub(super) fn identify(
+	own: Option<&str>,
+	rules: Policy,
+	whois: impl FnOnce() -> Result<tailscale::Whois, tailscale::Error>,
+	own_login: impl FnOnce() -> Result<Option<String>, tailscale::Error>,
+) -> Result<(tailscale::Whois, Policy), String> {
+	let who = whois().map_err(|e| format!("whois: {e}"))?;
+	let Some(user) = own else {
+		return Ok((who, rules));
+	};
+	match own_login() {
+		Ok(Some(login)) => Ok((who, Policy::own_devices(user, &login))),
+		Ok(None) => Err(String::from(
+			"this machine's Tailscale node has no login (it is tagged): its owner's devices are not \
+			 let in",
+		)),
+		Err(e) => Err(format!("own login: {e}")),
+	}
+}
+
+/// The user a Tailscale peer `principal` acts as (the one `asked`, else the
+/// rules' default for it) and whether `rules` let it; `None` when none is
+/// named and no rule names one.
+pub(super) fn admit(
+	accounts: Accounts<'_>,
+	rules: &Policy,
+	asked: Option<String>,
+	principal: &str,
+) -> Option<(Result<Account, Refusal>, String)> {
+	let target =
+		asked.or_else(|| accounts.default_user(rules, policy::Method::Tailscale, principal))?;
+	let admitted = accounts.admit(rules, policy::Method::Tailscale, principal, &target);
+	Some((admitted, target))
 }
 
 /// A hello carrying a "Connect from mobile" secret: consumes the offer and

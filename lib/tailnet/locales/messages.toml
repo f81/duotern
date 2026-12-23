@@ -1,0 +1,29 @@
+[error.closed]
+en = "the tailnet node or its connection was closed"
+
+[error.no_reason]
+en = "the tailnet library failed without saying why"
+
+[error.not_running]
+en = "the tailnet node is not running"
+
+[error.nul]
+en = "the command holds a NUL character"
+
+[error.state_dir]
+en = "the state directory's path is not valid UTF-8"
+
+[ssh.thread]
+en = "the command's thread ended without a status"
+
+[udp.dropped]
+en = "the datagram was dropped"
+
+[unavailable.abi]
+en = "the tailnet library {path} has interface version {found}, and this build needs {expected}"
+
+[unavailable.load]
+en = "the tailnet library {path} did not load: {error}"
+
+[unavailable.none]
+en = "the tailnet library is not part of this build"

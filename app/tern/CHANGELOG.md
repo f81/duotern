@@ -13,6 +13,22 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- Let devices with this computer's Tailscale account connect without a pairing code (Settings › Hosts › Let my Tailscale devices in, off by default)
+- Copy the pairing link in Connect from mobile, for devices without a camera
+
+#### iOS & Android
+
+- **Two screens**: Android handhelds with two screens show agents' work above and take your voice, touch and game controls below (Settings › Agents)
+- **Tailscale sign-in**: the Android app joins your tailnet itself; pick a computer and Tern connects, or sets itself up there over SSH
+
+### Fixed
+
+#### iOS & Android
+
+- On tablets, the page shown at launch while a computer reconnects had no layout, and its buttons looked like plain text
+
 ## 1.0.2
 
 ### Breaking Changes

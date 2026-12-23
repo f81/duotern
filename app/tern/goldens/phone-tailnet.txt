@@ -1,0 +1,102 @@
+# Signing in to Tailscale on a phone, every step of one sheet. The welcome offers it beside
+# Scan the code and Add a host by address. Signing in gives no code (a phone signs in here:
+# Sign in here opens the browser). Then the computers of the tailnet, offline ones dimmed; the
+# account to log in as (rows) and the password (a secret field with the keyboard); joining, the
+# setup's step under the computer's name; and a failure with the setup's own sentence. The
+# Hosts page lists the tailnet (its login, its name and number of computers) with Sign in to
+# another tailnet under it. Settings › Hosts lists two tailnets, one still waiting for its
+# admin's approval, each with Sign out. An unfolded phone is wide enough for someone to scan:
+# the sign-in and Tailscale's confirmation show their code on a white card. A tablet window,
+# outside the phone shell, shows the same steps in the dialog Add a host by address uses, and
+# Settings › Hosts the same section. The addresses are documentation ones (192.0.2.0/24): a
+# scenario's host really connects.
+size 390 844 3
+phone
+phone no-host
+home-indicator 34
+ready
+shot phone-tailnet-welcome
+tailnet sign-in
+wait 400
+shot phone-tailnet-wait
+tailnet sign-in https://login.tailscale.com/a/3f9c1d7e2b
+wait 500
+shot phone-tailnet-sign-in
+tailnet approval example.ts.net
+wait 400
+shot phone-tailnet-approval
+tailnet on you@example.com example.ts.net
+tailnet machine studio macOS 192.0.2.3
+tailnet machine spark linux 192.0.2.4
+tailnet machine laptop windows 192.0.2.5 offline
+tailnet open
+wait 500
+shot phone-tailnet-machines
+tailnet join spark
+tailnet ask user
+wait 500
+shot phone-tailnet-account
+tailnet ask password you
+wait 500
+shot phone-tailnet-password
+tailnet ask password you retry
+wait 500
+shot phone-tailnet-password-retry
+tailnet step install "Downloading Tern 0.5.1 for linux-arm64 on spark…"
+wait 500
+shot phone-tailnet-joining
+tailnet failed spark doesn't take SSH logins yet. Run tailscale set --ssh there, or turn this on in Tern there: Settings › Hosts › Let my Tailscale devices in.
+wait 500
+shot phone-tailnet-failed
+tailnet close
+wait 500
+click .hl-hosts
+wait 600
+shot phone-tailnet-hosts
+tailnet add - work.example.ts.net approval
+prefs hosts
+wait 600
+shot phone-tailnet-settings
+prefs close
+wait 400
+size 760 830 3
+phone unfolded
+tailnet sign-in https://login.tailscale.com/a/3f9c1d7e2b
+wait 500
+shot phone-tailnet-sign-in-wide
+tailnet on you@example.com example.ts.net
+tailnet machine studio macOS 192.0.2.3
+tailnet machine spark linux 192.0.2.4
+tailnet machine laptop windows 192.0.2.5 offline
+tailnet join spark
+tailnet ask browse https://login.tailscale.com/a/8c21b0e4d7
+wait 500
+shot phone-tailnet-confirm-wide
+tailnet close
+wait 400
+phone unfolded off
+phone off
+size 1180 820 2
+phone
+home-indicator 20
+wait 500
+tailnet sign-in https://login.tailscale.com/a/3f9c1d7e2b
+wait 500
+shot phone-tailnet-tablet-sign-in
+tailnet on you@example.com example.ts.net
+tailnet machine studio macOS 192.0.2.3
+tailnet machine spark linux 192.0.2.4
+tailnet machine laptop windows 192.0.2.5 offline
+tailnet open
+wait 500
+shot phone-tailnet-tablet-machines
+tailnet join spark
+tailnet ask password you
+wait 500
+shot phone-tailnet-tablet-password
+tailnet close
+wait 400
+tailnet add - work.example.ts.net approval
+prefs hosts
+wait 600
+shot phone-tailnet-tablet-settings

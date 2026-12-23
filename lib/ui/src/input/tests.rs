@@ -5343,6 +5343,41 @@ fn a_tap_reports_itself_to_the_host_and_a_pan_does_not() {
 	assert_eq!(app.ui.input.tapped, None, "a pan is no tap");
 }
 
+/// The keyboard an app asks for with a field it just made comes with the
+/// field's caret, and not at all once something else was pressed.
+#[test]
+fn a_keyboard_asked_for_waits_for_the_fields_caret() {
+	let tap = crate::HostRequest::Tapped(PointerType::Touch);
+	let asked = |app: &mut App| {
+		let mut out = Vec::new();
+		app.ui.drain_host_requests(&mut out);
+		out.contains(&tap)
+	};
+	let (mut app, first) = textarea_app("");
+	let body = app.ui.body();
+	app.ui.blur();
+	app.ui.update(1.0);
+	let field = app.ui.create(Tag::Textarea);
+	app.ui.append(body, field);
+	app.ui.focus(field);
+	app.ui.raise_keyboard();
+	assert!(!asked(&mut app), "the field is not laid out yet");
+	app.ui.update(2.0);
+	assert!(app.ui.input().caret().is_some());
+	assert!(asked(&mut app), "it is now");
+	assert!(!asked(&mut app), "and the keyboard is asked for once");
+
+	app.ui.blur();
+	app.ui.update(3.0);
+	app.ui.raise_keyboard();
+	assert!(!asked(&mut app), "nothing is focused");
+	send(&mut app, touch_down(1, 5.0, 5.0), Some(first));
+	send(&mut app, touch_up(1, 5.0, 5.0), Some(first));
+	let mut out = Vec::new();
+	app.ui.drain_host_requests(&mut out);
+	assert_eq!(out.iter().filter(|&request| *request == tap).count(), 1, "the tap's own");
+}
+
 #[test]
 fn a_touch_drag_pans_the_scroller_after_canceling_the_press() {
 	let (mut app, s, items) = scroller_app("");

@@ -16723,6 +16723,295 @@ fn review_row(pane: &Pane, path: &str) -> NodeId {
 		.expect("listed")
 }
 
+/// A hunk of a patch at old and new line `at`: `before` context lines,
+/// `dels` removed, `adds` added and `after` context lines, each text naming
+/// its line (`ctx12`).
+fn hunk(at: usize, before: usize, dels: usize, adds: usize, after: usize) -> String {
+	let mut text =
+		format!("@@ -{at},{} +{at},{} @@\n", before + dels + after, before + adds + after);
+	for i in 0..before {
+		writeln!(text, " ctx{}", at + i).unwrap();
+	}
+	for i in 0..dels {
+		writeln!(text, "-old{}", at + before + i).unwrap();
+	}
+	for i in 0..adds {
+		writeln!(text, "+new{}", at + before + i).unwrap();
+	}
+	for i in 0..after {
+		writeln!(text, " ctx{}", at + before + adds + i).unwrap();
+	}
+	text
+}
+
+/// The patch of `path` made of `hunks`.
+fn patch_of(path: &str, hunks: &[String]) -> String {
+	format!("--- a/{path}\n+++ b/{path}\n{}", hunks.concat())
+}
+
+/// A finished `apply_patch` call whose recorded patch is `text`.
+fn patch_call(id: &str, meta: &str, text: &str) -> Value {
+	json!({"id": id, "k": "tool", "p": {"name": "apply_patch", "title": "Patch",
+		"status": "done", "meta": [meta]},
+		"c": [{"id": format!("{id}.patch"), "k": "diff", "p": {"text": text}}]})
+}
+
+/// A pane whose chat changed three files with two calls in two turns, the
+/// second laid out in a column of its own.
+fn changed_chat(height: f32) -> Pane {
+	let mut pane = Pane::new();
+	pane.app.ui.set_viewport(900.0, height, 1.0);
+	let first = format!(
+		"{}{}",
+		patch_of("src/a.rs", &[hunk(3, 10, 1, 1, 29)]),
+		patch_of("src/b.rs", &["@@ -1,1 +1,3 @@\n-a\n+a1\n+a2\n+a3\n".to_owned()]),
+	);
+	let readme: String = (1..=60).fold(String::new(), |mut text, i| {
+		writeln!(text, "+r{i}").unwrap();
+		text
+	});
+	let second = format!(
+		"{}{}{}",
+		patch_of("src/a.rs", &[hunk(100, 30, 0, 2, 30)]),
+		patch_of("src/b.rs", &["@@ -10,1 +10,1 @@\n-q\n+Q\n".to_owned()]),
+		patch_of("README.md", &[format!("@@ -0,0 +1,60 @@\n{readme}")]),
+	);
+	pane.main(&[
+		json!({"id": "p1", "k": "md", "p": {"text": "First turn"}}),
+		patch_call("one", "+4 -2", &first),
+		json!({"id": "p2", "k": "md", "p": {"text": "Second turn"}}),
+		json!({"id": "a2", "k": "col", "p": {"role": "omp.assistant"},
+			"c": [patch_call("two", "+63 -1", &second)]}),
+	]);
+	pane
+}
+
+/// Asks the pane's view for the review of its chat and syncs.
+fn open_chat_review(pane: &mut Pane) -> bool {
+	let surfaces = pane.screen.surfaces();
+	let surface = surfaces
+		.live()
+		.or_else(|| surfaces.iter().next_back())
+		.unwrap();
+	let opened = pane.view.review_open(&mut pane.app.ui, surface.doc(), "");
+	pane.sync();
+	opened
+}
+
+/// The chat's changed files as the review lists them.
+fn chat_files(pane: &Pane) -> Vec<tern_surface::review::FileMap> {
+	let surfaces = pane.screen.surfaces();
+	let surface = surfaces
+		.live()
+		.or_else(|| surfaces.iter().next_back())
+		.unwrap();
+	tern_surface::review::files(surface.doc(), "")
+}
+
+#[test]
+fn a_chats_changed_files_merge_their_calls_into_runs_gaps_and_totals() {
+	use tern_surface::review::{Run, RunKind};
+
+	let pane = changed_chat(600.0);
+	let run = |kind, lines| Run { kind, lines };
+	let files = chat_files(&pane);
+	assert_eq!(
+		files
+			.iter()
+			.map(|f| (f.path.as_str(), f.added, f.removed))
+			.collect::<Vec<_>>(),
+		[("src/a.rs", 3, 1), ("src/b.rs", 4, 2), ("README.md", 60, 0)],
+		"folders first, as the review lists them; each file's calls added up"
+	);
+	assert_eq!(files[0].runs, [
+		run(RunKind::Gap, 2),
+		run(RunKind::Context, 10),
+		run(RunKind::Removed, 1),
+		run(RunKind::Added, 1),
+		run(RunKind::Context, 29),
+		run(RunKind::Gap, 57),
+		run(RunKind::Context, 30),
+		run(RunKind::Added, 2),
+		run(RunKind::Context, 30),
+	]);
+	assert_eq!(
+		files[1].runs,
+		[
+			run(RunKind::Removed, 1),
+			run(RunKind::Added, 3),
+			run(RunKind::Gap, 1),
+			run(RunKind::Removed, 1),
+			run(RunKind::Added, 1),
+		],
+		"patches that disagree on what they skipped leave one line of gap"
+	);
+	assert_eq!(files[2].runs, [run(RunKind::Added, 60)]);
+}
+
+#[test]
+fn an_unchanged_chat_opens_no_review() {
+	let mut pane = Pane::new();
+	pane.main(&[json!({"id": "p1", "k": "md", "p": {"text": "Only words"}})]);
+	assert!(chat_files(&pane).is_empty());
+	assert!(!open_chat_review(&mut pane));
+	assert!(!pane.view.reviewing());
+	assert!(with_class(&pane, "sf-work-review").is_empty());
+}
+
+#[test]
+fn a_chats_review_fills_the_pane_and_seeks_and_reads_by_share_of_lines() {
+	let mut pane = changed_chat(500.0);
+	assert!(!pane.view.reviewing());
+	assert!(open_chat_review(&mut pane));
+	assert!(pane.view.reviewing());
+	settle_review(&mut pane);
+	for bar in ["sf-wr-card", "sf-wr-head", "sf-wr-side", "sf-wr-files", "sf-wr-lip", "gr-rv"] {
+		assert!(with_class(&pane, bar).is_empty(), "no {bar} around a review that fills the pane");
+	}
+	let root = with_class(&pane, "sf-work-review")[0];
+	let viewport = with_class(&pane, "sf-wr-viewport")[0];
+	let (whole, diff) = (pane.app.ui.rect(root).raw(), pane.app.ui.rect(viewport).raw());
+	assert_eq!((diff.x, diff.y, diff.w, diff.h), (whole.x, whole.y, whole.w, whole.h));
+	assert_eq!(
+		with_class(&pane, "sf-wr-part")
+			.into_iter()
+			.map(|part| attr(&pane, part, "aria-label").unwrap())
+			.collect::<Vec<_>>(),
+		["src/a.rs", "src/b.rs", "README.md"]
+	);
+	assert!(
+		with_class(&pane, "sf-wr-split").is_empty()
+			&& with_class(&pane, "sf-wr-diff")
+				.into_iter()
+				.all(|d| !pane.app.ui.has_class(d, "split")),
+		"the diff is unified"
+	);
+	let top = pane.view.review_in_view(&pane.app.ui).expect("laid out");
+	assert_eq!((top.file, top.from), (0, 0.0));
+	assert!(top.to > 0.0 && top.to < 1.0);
+	assert_eq!(top.lines.map(|l| l.0), Some(3), "the first lines of src/a.rs, after its gap row");
+	assert!(top.text.starts_with(" ctx3\n ctx4"), "{}", top.text);
+	assert!(top.text.lines().count() <= 40);
+
+	// The last file may have no rows yet; a seek into it lands exactly once they
+	// do.
+	pane.view.review_seek(&mut pane.app.ui, 2, 0.5);
+	settle_review(&mut pane);
+	let seen = pane.view.review_in_view(&pane.app.ui).expect("in view");
+	assert_eq!(seen.file, 2);
+	assert!((seen.from - 0.5).abs() <= 1.0 / 60.0, "{seen:?}");
+	assert_eq!(seen.lines.map(|l| l.0), Some(31));
+	assert!(seen.text.starts_with("+r31\n+r32\n"), "{}", seen.text);
+	let rows = seen.text.lines().count() as u32;
+	assert_eq!(seen.lines.map(|l| l.1), Some(30 + rows), "the lines in view are consecutive");
+	assert!(seen.to > seen.from);
+	// Under the header, as the first line of the text says.
+	let first = with_class(&pane, "sf-dl")
+		.into_iter()
+		.filter(|&row| pane.app.ui.inclusive_ancestors(row).any(|a| a == root))
+		.find(|&row| pane.app.ui.text_content(row).ends_with("r31"))
+		.expect("row 31 is built");
+	let header = with_class(&pane, "sf-wr-fh")
+		.into_iter()
+		.find(|&h| pane.app.ui.text_content(h).contains("README.md"))
+		.expect("the file's header");
+	let (header, row) = (pane.app.ui.rect(header).raw(), pane.app.ui.rect(first).raw());
+	assert!((row.y - (header.y + header.h)).abs() <= 1.0, "{header:?} {row:?}");
+
+	// It stays put as the rows around it settle, rather than drifting.
+	let y = pane.app.ui.node(viewport).scroll.y;
+	settle_review(&mut pane);
+	settle_review(&mut pane);
+	assert_eq!(pane.app.ui.node(viewport).scroll.y, y);
+	assert_eq!(pane.view.review_in_view(&pane.app.ui), Some(seen));
+
+	// A middle line of a file in the middle of the review.
+	let all = 162.0;
+	let at = 24.0 / all;
+	pane.view.review_seek(&mut pane.app.ui, 0, at);
+	settle_review(&mut pane);
+	let seen = pane.view.review_in_view(&pane.app.ui).expect("in view");
+	assert_eq!(seen.file, 0);
+	assert!((seen.from - at).abs() <= 1.0 / all, "{seen:?}");
+	assert_eq!(seen.lines.map(|l| l.0), Some(24));
+	assert!(seen.text.starts_with(" ctx24\n ctx25\n"), "{}", seen.text);
+
+	// Reopened, the view keeps its place in the same file.
+	assert!(open_chat_review(&mut pane));
+	settle_review(&mut pane);
+	let kept = pane.view.review_in_view(&pane.app.ui).expect("in view");
+	assert_eq!(kept.file, 0);
+	assert!((kept.from - seen.from).abs() <= 1.0 / all, "{kept:?} {seen:?}");
+	assert_eq!(kept.lines, seen.lines);
+
+	// The end clamps a seek past what can scroll.
+	pane.view.review_seek(&mut pane.app.ui, 2, 1.0);
+	settle_review(&mut pane);
+	let end = pane.view.review_in_view(&pane.app.ui).expect("in view");
+	assert_eq!(end.file, 2);
+	assert!(end.from < 1.0 && end.to > 0.99, "{end:?}");
+	assert_eq!(end.lines.map(|l| l.1), Some(60));
+
+	pane.view.review_close(&mut pane.app.ui);
+	assert!(!pane.view.reviewing());
+	assert!(with_class(&pane, "sf-work-review").is_empty());
+	assert_eq!(pane.view.review_in_view(&pane.app.ui), None);
+}
+
+#[test]
+fn a_seek_into_a_file_without_rows_lands_exactly_at_the_next_fit_and_stays() {
+	let mut pane = Pane::new();
+	pane.app.ui.set_viewport(900.0, 500.0, 1.0);
+	let calls: Vec<Value> = (0..8)
+		.map(|i| {
+			let path = format!("src/g{i}.rs");
+			let text: String = (1..=100).fold(String::new(), |mut text, n| {
+				writeln!(text, "+g{i}l{n}").unwrap();
+				text
+			});
+			patch_call(
+				&format!("call{i}"),
+				"+100 -0",
+				&patch_of(&path, &[format!("@@ -0,0 +1,100 @@\n{text}")]),
+			)
+		})
+		.collect();
+	pane.main(&calls);
+	assert!(open_chat_review(&mut pane));
+	let last = with_class(&pane, "sf-wr-part")[7];
+	assert!(
+		pane
+			.app
+			.ui
+			.children(pane.child(last, "sf-wr-pb"))
+			.is_empty(),
+		"the last file is far below and has no rows"
+	);
+	pane.view.review_seek(&mut pane.app.ui, 7, 0.5);
+	pane.sync();
+	settle_review(&mut pane);
+	let viewport = with_class(&pane, "sf-wr-viewport")[0];
+	let seen = pane.view.review_in_view(&pane.app.ui).expect("in view");
+	assert_eq!(seen.file, 7);
+	assert!((seen.from - 0.5).abs() <= 1.0 / 100.0, "{seen:?}");
+	assert_eq!(seen.lines.map(|l| l.0), Some(51));
+	assert!(seen.text.starts_with("+g7l51\n+g7l52\n"), "{}", seen.text);
+	let y = pane.app.ui.node(viewport).scroll.y;
+	for _ in 0..3 {
+		settle_review(&mut pane);
+	}
+	assert_eq!(pane.app.ui.node(viewport).scroll.y, y, "it holds, as the rows around settle");
+	assert_eq!(pane.view.review_in_view(&pane.app.ui), Some(seen));
+
+	// A file between, never built either, in the same way.
+	pane.view.review_seek(&mut pane.app.ui, 3, 0.25);
+	settle_review(&mut pane);
+	let seen = pane.view.review_in_view(&pane.app.ui).expect("in view");
+	assert_eq!(seen.file, 3);
+	assert!((seen.from - 0.25).abs() <= 1.0 / 100.0, "{seen:?}");
+	assert_eq!(seen.lines.map(|l| l.0), Some(26));
+}
+
 #[test]
 fn work_counter_previews_its_run_and_reviews_a_frozen_copy_without_unfolding() {
 	use stencil_ui::Key;

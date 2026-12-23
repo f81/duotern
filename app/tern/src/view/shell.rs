@@ -69,9 +69,10 @@ pub fn mount(app: &mut Tern) {
 }
 
 /// The layout framing the terminals ([`chrome`]), none while the phone
-/// shell stands in for it ([`super::phone`]).
+/// shell stands in for it ([`super::phone`]) or on the upper of two screens
+/// ([`Tern::is_duo`]).
 pub fn layout(app: &Tern) -> Option<Layout> {
-	(!app.is_embed() && !super::phone::on(app)).then_some(chrome(app))
+	(!app.is_embed() && !super::phone::on(app) && !app.is_duo()).then_some(chrome(app))
 }
 
 /// The layout window `app`'s chrome follows: the setting's, but the quick
@@ -99,12 +100,13 @@ impl Reaction for Regions {
 			.ui
 			.context::<ShellMode>(html)
 			.expect("window shell mode");
-		let layout = (!mode.embed && !mode.phone).then_some(chrome(app));
+		let layout = (!mode.embed && !mode.phone && !mode.duo).then_some(chrome(app));
 		let touch = super::phone::client(app);
 		let heads = app.session.settings.pane_headers;
 		let context = app.session.settings.context_bar;
 		ui!(patch &mut app.ui, html =>
-			<html class:tn-touch={touch} class:tn-embed={mode.embed} class:tn-no-context={!context}
+			<html class:tn-touch={touch} class:tn-embed={mode.embed} class:tn-duo={mode.duo}
+				class:tn-no-context={!context}
 				class:lay-rail={layout == Some(Layout::Rail)}
 				class:lay-float={layout == Some(Layout::Float)}
 				class:lay-tiles={layout == Some(Layout::Tiles)}

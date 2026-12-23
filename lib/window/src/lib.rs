@@ -316,7 +316,7 @@ pub use stencil_ui::Plugin;
 pub use stencil_ui::gfx::{GpuChoice, GpuOptions, RenderOptions};
 use stencil_ui::{Document, HostRequest, Preferences, color::Rgba};
 pub use window::{DocClock, DocWindow, INPUT_HOLD_MS, Refusal, SystemMedia};
-#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows, target_os = "android"))]
 pub use window::{open, open_app};
 
 /// The first document's name for the control protocol's `target` command.

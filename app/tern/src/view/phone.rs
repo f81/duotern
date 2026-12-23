@@ -662,7 +662,7 @@ pub fn mount(app: &mut Tern) {
 	);
 	ui.attach_component_sheets(edge, "tn-phone", &[PHONE]);
 	let panel = app.regions.panel;
-	let step = if stencil_platform::camera::SUPPORTED {
+	let step = if stencil_platform::camera::present() {
 		tr!("phone.shell.scan_the_code_it_shows_that_s_it")
 	} else {
 		tr!("phone.shell.point_this_device_s_camera_at_the_code")
@@ -692,9 +692,12 @@ pub fn mount(app: &mut Tern) {
 				<h1 id="tn-hello-t" class="hl-t">{tr!("phone.shell.connect_your_computer")}</h1>
 				<p class="hl-lead">{tr!("phone.shell.tern_here_runs_the_sessions_on_your_computer")}</p>
 				<ol class="hl-steps">
-					<li><span class="hl-n">"1"</span><span class="hl-step">{tr!("phone.shell.on_your_computer_open_tern_and_choose")}<b>{tr!("phone.shell.connect_from_mobile")}</b>{tr!("phone.shell.in_the_command_palette")}</span></li>
-					<li><span class="hl-n">"2"</span><span class="hl-step">{step}</span></li>
+					<li id="tn-hello-s1"><span class="hl-n">"1"</span><span class="hl-step">{tr!("phone.shell.on_your_computer_open_tern_and_choose")}<b>{tr!("phone.shell.connect_from_mobile")}</b>{tr!("phone.shell.in_the_command_palette")}</span></li>
+					<li id="tn-hello-s2"><span class="hl-n">"2"</span><span id="tn-hello-code" class="hl-step">{step}</span></li>
+					<li id="tn-hello-t1" hidden><span class="hl-n">"1"</span><span id="tn-hello-signs" class="hl-step">{tr!("duo.hello.sign_in")}</span></li>
+					<li id="tn-hello-t2" hidden><span class="hl-n">"2"</span><span class="hl-step">{tr!("duo.hello.pick")}</span></li>
 				</ol>
+				<p id="tn-hello-alt" class="hl-alt" hidden>{tr!("duo.hello.other")}</p>
 				<div class="hl-acts">
 					<button ref={&mut scan} class="btn accent hl-add hl-scan tp-press tp-btn" on:click={|doc, _| crate::view::defer(doc, |app| {
 						#[cfg(native)]
@@ -707,18 +710,36 @@ pub fn mount(app: &mut Tern) {
 					<button class="btn hl-add hl-addr tp-press tp-btn" on:click={|doc, _| crate::view::defer(doc, |app| Command::AddRemoteHost.run(app))}>
 						<i:server/>{tr!("phone.shell.add_a_host_by_address")}
 					</button>
+					<button id="tn-hello-tailnet" class="btn hl-add hl-addr tp-press tp-btn" hidden
+						on:click={|doc, _| crate::view::defer(doc, |app| {
+							#[cfg(native)]
+							super::tailnet::open(app);
+							#[cfg(wasm)]
+							let _ = app;
+						})}>
+						<i:globe/><span id="tn-hello-tailnet-l">{tr!("tailnet.sign_in")}</span>
+					</button>
 				</div>
 			</div>
 		</section>
 	);
-	ui.set_attr(scan, "hidden", !stencil_platform::camera::SUPPORTED);
+	ui.set_attr(scan, "hidden", !stencil_platform::camera::present());
 	ui.attach_component_sheets(hello, "tn-hello", &[PHONE, super::attention::ATTENTION]);
 	let (wait, _) = super::link::mount_cold(app, hello, hello_card);
 	app.ui.set_attr(wait, "id", "tn-hello-wait");
 	super::phone_nav::mount(app, win, top);
 	super::phone_hosts::mount(app);
+	#[cfg(native)]
+	super::tailnet::sheet::mount(app);
 	super::phone_watch::mount(app);
 	let hosts = slot(&app.ui, "tn-ph-hosts");
+	#[cfg(native)]
+	app.ui.attach_component_sheets(hosts, "tn-phone-hosts", &[
+		PHONE,
+		super::phone_sheet::SHEET,
+		super::tailnet::sheet::TAILNET,
+	]);
+	#[cfg(wasm)]
 	app.ui
 		.attach_component_sheets(hosts, "tn-phone-hosts", &[PHONE, super::phone_sheet::SHEET]);
 	let watch = slot(&app.ui, "tn-ph-watch");
@@ -816,10 +837,11 @@ pub const fn client(app: &Tern) -> bool {
 	CLIENT || app.phone_ui.bar.client
 }
 
-/// Makes the web client the phone client when its browser runs on a
-/// touch-first device (`touch_first`); a desktop browser keeps the desktop's
-/// layout and rules.
-#[cfg(wasm)]
+/// Makes the window the phone client when it runs on a touch-first device.
+///
+/// That is (`touch_first`) the web client's browser on one, or a scenario's
+/// handheld ([`super::duo`]). A desktop browser keeps the desktop's layout and
+/// rules.
 pub const fn touch_first(app: &mut Tern, touch_first: bool) {
 	app.phone_ui.bar.client = touch_first;
 }
@@ -829,6 +851,7 @@ pub const fn touch_first(app: &mut Tern, touch_first: bool) {
 fn wanted(app: &Tern) -> bool {
 	let width = app.ui.viewport.w;
 	!app.is_embed()
+		&& !app.is_duo()
 		&& (CLIENT || app.phone_ui.bar.client)
 		&& width > 0.0
 		&& (width <= COMPACT || unfolded(app))
@@ -927,6 +950,10 @@ pub fn apply(app: &mut Tern) {
 	let sheet = prefs::root(app);
 	let to = if on { app.ui.body() } else { app.stage.root() };
 	app.ui.append(to, sheet);
+	// An open Tailscale flow moves to the sheet or the dialog the window uses
+	// now, at the same step.
+	#[cfg(native)]
+	super::tailnet::sheet::present(app);
 }
 
 /// Shows the welcome while the current session waits for a host this device
@@ -940,6 +967,40 @@ fn present_hello(app: &mut Tern, win: NodeId) {
 	}
 	let visible = greets(app);
 	let waiting = super::link::cold_host(&app.session).filter(|_| visible);
+	// Without a camera, the lower screen takes the code's link.
+	#[cfg(native)]
+	if visible && app.is_duo() && !stencil_platform::camera::present() {
+		let code = slot(&app.ui, "tn-hello-code");
+		app.ui.set_text(code, &tr!("duo.pad.connect_step"));
+	}
+	// Signing in to Tailscale is offered where the build has the library. On
+	// two screens the lower one has the buttons, and the page says its two
+	// steps for that way in, and the other way in a line.
+	#[cfg(native)]
+	{
+		let finds = super::tailnet::finds(app);
+		let signs_in = finds != super::tailnet::Finds::Nothing;
+		let own = visible && app.is_duo() && signs_in;
+		let (step, label) = if finds == super::tailnet::Finds::Pick {
+			(tr!("duo.hello.signed_in"), tr!("tailnet.add"))
+		} else {
+			(tr!("duo.hello.sign_in"), tr!("tailnet.sign_in"))
+		};
+		let ui = &mut app.ui;
+		ui.set_text(slot(ui, "tn-hello-signs"), &step);
+		ui.set_text(slot(ui, "tn-hello-tailnet-l"), &label);
+		let button = slot(ui, "tn-hello-tailnet");
+		ui.set_attr(button, "hidden", !signs_in);
+		for (id, hidden) in [
+			("tn-hello-s1", own),
+			("tn-hello-s2", own),
+			("tn-hello-t1", !own),
+			("tn-hello-t2", !own),
+			("tn-hello-alt", !own),
+		] {
+			ui.set_attr(slot(ui, id), "hidden", hidden);
+		}
+	}
 	let ui = &mut app.ui;
 	let hello = slot(ui, "tn-hello");
 	ui.set_attr(hello, "hidden", !visible);

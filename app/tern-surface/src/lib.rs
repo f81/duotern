@@ -112,6 +112,7 @@ pub mod kinds;
 pub mod notes;
 mod page;
 pub mod props;
+pub mod review;
 mod rewind;
 mod swipe;
 pub mod tape;

@@ -2276,8 +2276,9 @@ pub(crate) struct Chrome {
 	pub(crate) swipe:          crate::swipe::Swipes,
 	/// The hosts of hover cards and the card shown ([`crate::hovercard`]).
 	pub(crate) hover:          crate::hovercard::Hover,
-	/// Fold key queued by activation of a run's diff counter.
-	pub(crate) review_request: Option<String>,
+	/// The review asked for: by activation of a run's diff counter, or of
+	/// a whole chat's ([`crate::review`]).
+	pub(crate) review_request: Option<crate::work_review::Request>,
 	/// The open read-only review of a run's recorded changes.
 	pub(crate) work_review:    Option<crate::work_review::Review>,
 	/// Layout transitions ([`crate::transition`]).

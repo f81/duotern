@@ -56,6 +56,7 @@ fn host_agents(model: &mut TernPrefsModel) -> &mut AgentSettings {
 /// Builds the page.
 pub fn build(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 	default(doc, prefs, model);
+	two_screens(doc, prefs, model);
 	chat(doc, prefs, model);
 	#[cfg(desktop)]
 	live_voice(doc, prefs, model);
@@ -323,6 +324,35 @@ fn live_voice(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel)
 		&stencil_i18n::tr!("prefs.agents.live_auto_gain_detail"),
 		|s| s.live_auto_gain,
 		|s, v| s.live_auto_gain = v,
+	);
+}
+
+/// Two screens: whether a handheld that has them uses both, and whether what
+/// is said goes out by itself ([`super::super::duo`]).
+fn two_screens(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
+	if !model.two_screens {
+		return;
+	}
+	let sec = section(doc, prefs, &stencil_i18n::tr!("duo.prefs.title"));
+	switch(
+		doc,
+		prefs,
+		model,
+		sec,
+		&stencil_i18n::tr!("duo.prefs.both_screens"),
+		&stencil_i18n::tr!("duo.prefs.both_screens_detail"),
+		|s| s.both_screens,
+		|s, v| s.both_screens = v,
+	);
+	switch(
+		doc,
+		prefs,
+		model,
+		sec,
+		&stencil_i18n::tr!("duo.prefs.talk_sends"),
+		&stencil_i18n::tr!("duo.prefs.talk_sends_detail"),
+		|s| s.talk_sends,
+		|s, v| s.talk_sends = v,
 	);
 }
 

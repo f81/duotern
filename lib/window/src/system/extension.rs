@@ -135,6 +135,13 @@ impl<D: Doc> Extension<D> for Integration {
 			system.system().refresh();
 			return Err(event);
 		}
+		if let Event::Gamepad(gamepad) = event {
+			return if system.gamepad(gamepad) {
+				Ok(true)
+			} else {
+				Err(event)
+			};
+		}
 		// A dialog's answer runs its continuation; one the document did not
 		// open goes back as the host sent it.
 		if let Event::Dialog { id, result } = event {
@@ -204,6 +211,49 @@ fn deliver_target(driver: &mut dyn Driver, event: SystemEvent) {
 	let mut cx = driver.synced();
 	deliver(cx.host.as_deref_mut(), &mut cx.doc, event);
 	driver.changed();
+}
+
+/// Runs the `speech` and `gamepad` words, which a window takes as a headless
+/// session does: they stand in for a microphone and a controller the machine
+/// may not have.
+#[cfg(native)]
+fn simulate(driver: &mut dyn Driver, word: Word) -> Result<(), String> {
+	match word {
+		Word::SpeechAccess(access) => {
+			driver.synced_all(&mut |mut cx| {
+				if let Some(doc) = has_system(&mut cx.doc) {
+					doc.system().set_speech_access(access);
+				}
+			});
+			deliver_target(driver, SystemEvent::SpeechAccess(access));
+		},
+		Word::Speech(event) => {
+			let listening = {
+				let mut cx = driver.synced();
+				has_system(&mut cx.doc).is_some_and(|doc| doc.system().listening())
+			};
+			if !listening {
+				return Err(stencil_i18n::tr!("error.speech_not_listening").into_owned());
+			}
+			deliver_target(driver, SystemEvent::Speech(event));
+		},
+		Word::Gamepad(events) => {
+			let taken = {
+				let mut cx = driver.synced();
+				has_system(&mut cx.doc).is_some_and(|doc| {
+					events
+						.into_iter()
+						.fold(false, |taken, event| doc.gamepad(event) | taken)
+				})
+			};
+			driver.changed();
+			if !taken {
+				return Err(stencil_i18n::tr!("error.gamepad_left").into_owned());
+			}
+		},
+		_ => unreachable!("only the simulated devices' words"),
+	}
+	Ok(())
 }
 
 /// Runs `word` in a headless session, which answers what the system would.
@@ -338,6 +388,7 @@ fn headless(driver: &mut dyn Driver, word: Word) -> Result<Option<Json>, String>
 		Word::LiveActivityAnswer { id, ask, answer } => {
 			deliver_target(driver, SystemEvent::LiveActivityAnswer { id, ask, answer });
 		},
+		Word::SpeechAccess(_) | Word::Speech(_) | Word::Gamepad(_) => simulate(driver, word)?,
 	}
 	Ok(None)
 }
@@ -417,6 +468,7 @@ impl Integration {
 			Word::LiveActivityAnswer { id, ask, answer } => {
 				deliver_target(driver, SystemEvent::LiveActivityAnswer { id, ask, answer });
 			},
+			Word::SpeechAccess(_) | Word::Speech(_) | Word::Gamepad(_) => simulate(driver, word)?,
 			Word::ShareFinish(_) => {
 				return Err(stencil_i18n::tr!("error.share_finish_live").into_owned());
 			},

@@ -1,5 +1,6 @@
 package so.stencil.platform;
 
+import android.app.ActivityOptions;
 import android.app.NativeActivity;
 import android.app.PendingIntent;
 import android.content.ActivityNotFoundException;
@@ -12,6 +13,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.content.pm.ProviderInfo;
+import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -29,15 +31,18 @@ import android.text.InputType;
 import android.text.Selection;
 import android.util.Log;
 import android.view.ActionMode;
+import android.view.Display;
 import android.view.KeyEvent;
 import android.view.Menu;
 import android.view.MenuItem;
 import android.view.MotionEvent;
+import android.view.Surface;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.view.Window;
 import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.CorrectionInfo;
@@ -69,7 +74,9 @@ import java.util.HashSet;
  * too (PushStore), and shows each host's live update through it (LiveUpdate),
  * whose answer buttons open it. It opens the system's photo picker, camera app and
  * document picker for native code as well, and hands back what the user chose. The
- * images other apps share with Tern it copies into its cache for native code.
+ * images other apps share with Tern it copies into its cache for native code. On a
+ * device with two screens it shows native code's window on the other one
+ * (SecondScreen), and it listens to speech for native code (SpeechInput).
  */
 public final class StencilActivity extends NativeActivity {
     private static final int COMMIT = 0;
@@ -111,6 +118,8 @@ public final class StencilActivity extends NativeActivity {
     private boolean keyboardVisible;
     private int backGestureLeft;
     private int backGestureRight;
+    // The system's bars are hidden (UI thread only): see showSystemBars.
+    private boolean barsHidden;
     // The first native frame presented: the launch screen may go (UI thread only).
     private boolean presented;
     private EditorView editor;
@@ -192,6 +201,26 @@ public final class StencilActivity extends NativeActivity {
     private static native void nativeShared(String target);
     private static native String nativeShareType(String first, String next);
 
+    /** The device's other screen ({@code hz} its highest refresh rate); width 0: none. */
+    static native void nativeSecondScreen(int width, int height, int dpi, float hz);
+
+    /** The other screen's surface, new or resized; null: it goes once this returns. */
+    static native void nativeSecondSurface(Surface surface);
+
+    /** A touch on it: x, y and pressure of each pointer in {@code at}. */
+    static native void nativeSecondTouch(
+            long millis, int action, int index, int[] ids, int[] tools, float[] at);
+
+    /** A key or controller button on that screen's window: `typed` its character, or 0. */
+    static native void nativeSecondKey(boolean down, int code, int source, int meta, int typed,
+            int scan, boolean repeat);
+
+    /** The controller there moved: SecondScreen's AXES. */
+    static native void nativeSecondAxes(float[] axes);
+
+    /** What SpeechInput hears in session {@code session}, by its kinds. */
+    static native void nativeSpeech(int session, int kind, String[] texts, int value);
+
     // The request codes of the pickers' results (picker.rs).
     private static final int PICK_PHOTOS = 0x5701;
     private static final int TAKE_PHOTO = 0x5702;
@@ -215,6 +244,15 @@ public final class StencilActivity extends NativeActivity {
     private static final int PICK_IMAGES_MAX = 20;
     // The native request the picker shown answers (UI thread only); 0: none.
     private long pickRequest;
+    // The activity is started: its windows show (UI thread only).
+    private boolean started;
+    // The other screen, once native code asked for it (UI thread only).
+    private SecondScreen second;
+    // The activity is on the other screen and asked to leave it (UI thread only).
+    private boolean leaving;
+    // How long the system takes to tell a window that changed screens about its focus.
+    private static final long FOCUS_SETTLES_MS = 300;
+    private final SpeechInput speech = new SpeechInput(this);
     // What that request waits for: the request code of its picker's result, or
     // CAPTURE_PERMISSION while the user is asked for the camera.
     private int pickAwaits;
@@ -239,6 +277,13 @@ public final class StencilActivity extends NativeActivity {
         });
         ViewGroup content = findViewById(android.R.id.content);
         nativeContent = content.getChildAt(0);
+        // A window without its bars is as tall with the keyboard over it as without
+        // (adjustResize is off then): the content makes room for it itself, and native
+        // code hears of the new content rectangle as ever.
+        content.setOnApplyWindowInsetsListener((view, insets) -> {
+            view.setPadding(0, 0, 0, barsHidden ? keyboardHeight(insets) : 0);
+            return view.onApplyWindowInsets(insets);
+        });
         editor = new EditorView();
         // Do not replace NativeActivity's content view or take its surface/input queue.
         addContentView(editor, new ViewGroup.LayoutParams(1, 1));
@@ -274,6 +319,118 @@ public final class StencilActivity extends NativeActivity {
             forwardReceived(getIntent());
             forwardClick(getIntent());
         }
+    }
+
+    /**
+     * Takes the activity to the main screen when it is on the device's other one, which
+     * only native code's second window fits: Android starts an app, or moves it, to the
+     * screen whose launcher the user tapped. It asks once for each time it finds itself
+     * there; where the system keeps it, it stays.
+     */
+    private void leaveSecondScreen() {
+        boolean misplaced = SecondScreen.misplaced(this);
+        if (misplaced && !leaving) {
+            comeToMainScreen();
+        } else if (leaving && !misplaced) {
+            getWindow().getDecorView().postDelayed(this::claimFocus, FOCUS_SETTLES_MS);
+        }
+        leaving = misplaced;
+        if (second != null) {
+            second.look();
+        }
+    }
+
+    /** Brings the activity to the front of the main screen, and the focus with it. */
+    private void comeToMainScreen() {
+        startActivity(
+                new Intent(this, StencilActivity.class).addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION),
+                ActivityOptions.makeBasic()
+                        .setLaunchDisplayId(Display.DEFAULT_DISPLAY).toBundle());
+    }
+
+    /**
+     * Has the system give the activity's window the focus once more, unless it knows that
+     * it has it. A window that changed screens is told that it got the focus on the one it
+     * came to, and only then that it lost it on the one it left; Android would go on to
+     * drop its keys and show it no keyboard.
+     */
+    private void claimFocus() {
+        if (!resumed || hasWindowFocus()) {
+            return;
+        }
+        int never = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+        getWindow().addFlags(never);
+        getWindow().getDecorView().postDelayed(
+                () -> getWindow().clearFlags(never), FOCUS_SETTLES_MS);
+    }
+
+    /** Called by native code on the UI thread: watches for the device's other screen. */
+    public void watchSecondScreen() {
+        if (second == null) {
+            second = new SecondScreen(this, started);
+        }
+    }
+
+    /**
+     * Called by native code on the UI thread: shows its window on the other screen while
+     * there is one and the activity is on screen, or ({@code open} false) no more.
+     */
+    public void openSecondScreen(boolean open) {
+        if (second != null) {
+            second.setOpen(open);
+        }
+    }
+
+    /**
+     * Called by native code on the UI thread: hides the activity's system bars until the
+     * user swipes for them, or shows them again.
+     */
+    public void showSystemBars(boolean shown) {
+        barsHidden = !shown;
+        getWindow().getDecorView().requestApplyInsets();
+        if (!shown) {
+            SecondScreen.hideBars(getWindow());
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            getWindow().setDecorFitsSystemWindows(true);
+            WindowInsetsController bars = getWindow().getDecorView().getWindowInsetsController();
+            if (bars != null) {
+                bars.show(WindowInsets.Type.systemBars());
+            }
+        } else {
+            getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
+        }
+    }
+
+    /** How much of the window's foot the software keyboard covers, in pixels. */
+    @SuppressWarnings("deprecation")
+    private static int keyboardHeight(WindowInsets insets) {
+        return Build.VERSION.SDK_INT >= 30
+                ? insets.getInsets(WindowInsets.Type.ime()).bottom
+                : Math.max(0, insets.getSystemWindowInsetBottom()
+                        - insets.getStableInsetBottom());
+    }
+
+    /** Called by native code on its thread: SpeechInput.access. */
+    public int speechAccess() {
+        return speech.access();
+    }
+
+    /** Called by native code on the UI thread: asks the user for what listening lacks. */
+    public void requestSpeech() {
+        speech.request();
+    }
+
+    /** Called by native code on the UI thread: SpeechInput starts session {@code session}. */
+    public void listen(int session, String language, String[] phrases) {
+        speech.listen(session, language, phrases);
+    }
+
+    /** Called by native code on the UI thread: listens no more. */
+    public void stopListening(boolean keep) {
+        speech.stop(keep);
     }
 
     // NativeActivity hands only onLowMemory to the native side; the levels
@@ -1115,6 +1272,8 @@ public final class StencilActivity extends NativeActivity {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == StencilNotifications.PERMISSION_REQUEST) {
             StencilNotifications.answered(this, grantResults);
+        } else if (requestCode == SpeechInput.PERMISSION_REQUEST) {
+            speech.answered(grantResults);
         } else if (requestCode == CAPTURE_PERMISSION && pickRequest != 0
                 && pickAwaits == CAPTURE_PERMISSION) {
             // No results at all is a dialog the system took away: no picture either.
@@ -1376,7 +1535,10 @@ public final class StencilActivity extends NativeActivity {
             if (restart || !editor.hasFocus()) {
                 focusEditor(manager);
             }
-            if (keyboardRequested) {
+            if (keyboardRequested && second != null && second.hasFocus()) {
+                // The keyboard types where the focus is. It shows once the focus is back.
+                comeToMainScreen();
+            } else if (keyboardRequested) {
                 // A new view/connection may not yet be attached or served by the IME.
                 editor.post(() -> {
                     if (inputEnabled && keyboardRequested
@@ -1404,16 +1566,52 @@ public final class StencilActivity extends NativeActivity {
         if (!hasFocus && editor != null) {
             editor.cancelConnection();
         }
-        super.onWindowFocusChanged(hasFocus);
+        if (second == null) {
+            tellFocus(hasFocus);
+        } else {
+            second.setActivityFocus(hasFocus);
+        }
         if (hasFocus && editor != null && inputEnabled) {
             applyTextInput(true);
         }
+    }
+
+    /** Tells native code whether the app has the focus. */
+    void tellFocus(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        started = true;
+        if (second != null) {
+            second.setVisible(true);
+        }
+    }
+
+    @Override
+    protected void onStop() {
+        started = false;
+        speech.close();
+        if (second != null) {
+            second.setVisible(false);
+        }
+        super.onStop();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         resumed = true;
+        leaveSecondScreen();
+    }
+
+    // Moving to another screen is one of the changes the manifest has the activity handle.
+    @Override
+    public void onConfigurationChanged(Configuration config) {
+        super.onConfigurationChanged(config);
+        leaveSecondScreen();
     }
 
     @Override
@@ -1433,6 +1631,9 @@ public final class StencilActivity extends NativeActivity {
         }
         inputEnabled = false;
         keyboardRequested = false;
+        if (second != null) {
+            second.close();
+        }
         if (shareReceiver != null) {
             unregisterReceiver(shareReceiver);
             shareReceiver = null;

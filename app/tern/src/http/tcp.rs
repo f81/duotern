@@ -1,4 +1,4 @@
-//! The TCP connections of Tern's requests to Stencil ([`super::http_agent`]):
+//! The TCP connections of Tern's requests to Stencil ([`super::agent`]):
 //! ureq's own, but for the socket options it sets on the way.
 //!
 //! ureq turns `TCP_NODELAY` on after connecting and, before every read and

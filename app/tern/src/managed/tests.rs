@@ -591,22 +591,6 @@ fn a_pinned_version_without_a_build_fails_and_changes_nothing() {
 }
 
 #[test]
-fn versions_order_as_semver_does() {
-	use Ordering::{Equal, Greater, Less};
-	for (a, b, order) in [
-		("18.10.0", "18.9.9", Greater),
-		("18.9.0", "18.9", Equal),
-		("1.0.0", "1.0.0-rc.1", Greater),
-		("1.0.0-rc.2", "1.0.0-rc.10", Less),
-		("1.0.0-alpha", "1.0.0-1", Greater),
-		("1.0.0-canary.1", "1.0.0-canary", Greater),
-		("2.0.0+build.5", "2.0.0", Equal),
-	] {
-		assert_eq!(compare_versions(a, b), order, "{a} vs {b}");
-	}
-}
-
-#[test]
 fn nothing_published_is_a_state_not_a_failure() {
 	let stub = Stub::start();
 	let (_tmp, root) = managed();

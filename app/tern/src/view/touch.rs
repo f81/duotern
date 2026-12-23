@@ -58,14 +58,15 @@ impl Haptic {
 	}
 }
 
-/// Plays `h` after the handler returns, on the phone shell only.
+/// Plays `h` after the handler returns, on the phone shell and on a
+/// handheld's two screens only.
 ///
 /// `UIKit`'s feedback generators play it on iOS, `performHapticFeedback` on
 /// Android; headless, `ctl system` logs the request and `haptic-reply`
 /// answers it. Devices without an actuator and the user's system setting may
 /// still mute it.
 pub fn haptic(app: &mut Tern, h: Haptic) {
-	if phone::on(app) {
+	if phone::on(app) || app.is_duo() {
 		app.system.haptic(h.feedback());
 	}
 }

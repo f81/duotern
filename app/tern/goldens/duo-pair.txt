@@ -1,0 +1,13 @@
+# No computer yet: the upper screen says how to connect one, the lower one
+# takes its link and asks before pairing.
+speech access ready
+duo on
+phone no-host
+size 833 468 2.30625
+target lower
+size 640 480 2
+target main
+wait 600
+shot duo-pair-upper
+target lower
+shot duo-pair

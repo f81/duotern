@@ -34150,3 +34150,39 @@ ur = "براؤزر ایکسٹینشنز کے لیے macOS 15.4 یا اس کے ب
 vi = "Tiện ích mở rộng trình duyệt cần macOS 15.4 trở lên"
 zh-Hans = "浏览器扩展需要 macOS 15.4 或更高版本"
 zh-Hant = "瀏覽器擴充功能需要 macOS 15.4 或更新版本"
+
+[daemon.remote_setup.tailnet_no_address]
+en = "{name} has no tailnet address yet. Try again in a moment."
+
+[daemon.remote_setup.tailnet_offline]
+en = "{name} is offline. Turn it on and try again."
+
+[daemon.remote_setup.tailnet_ssh_linux]
+en = "{name} doesn't take SSH logins yet. Run tailscale set --ssh there, or turn this on in Tern there: Settings › Hosts › Let my Tailscale devices in."
+
+[daemon.remote_setup.tailnet_ssh_macos]
+en = "{name} doesn't take SSH logins yet. Turn on Remote Login there (System Settings › General › Sharing), or this in Tern there: Settings › Hosts › Let my Tailscale devices in."
+
+[daemon.remote_setup.tailnet_ssh_windows]
+en = "{name} doesn't take SSH logins yet. Start the OpenSSH Server there, or turn this on in Tern there: Settings › Hosts › Let my Tailscale devices in."
+
+[daemon.remote_setup.tailnet_ssh_other]
+en = "{name} doesn't take SSH logins. Turn this on in Tern there: Settings › Hosts › Let my Tailscale devices in."
+
+[daemon.remote_setup.tailnet_denied]
+en = "{name} didn't let you in. Try another account or password."
+
+[daemon.remote_setup.tailnet_host_key]
+en = "{name} showed an SSH key that Tailscale doesn't vouch for. Check that it is the computer you picked."
+
+[daemon.remote_setup.tailnet_not_running]
+en = "Tern isn't connected to your tailnet. Wait a moment and try again."
+
+[daemon.remote_setup.tailnet_closed]
+en = "The connection to {name} was closed."
+
+[daemon.remote_setup.tailnet_ended]
+en = "{host} ended the SSH connection."
+
+[daemon.remote_setup.flooded]
+en = "{host} answered with far more than a setup needs, so Tern hung up."

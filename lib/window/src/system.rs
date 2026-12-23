@@ -3,8 +3,9 @@
 //! `app.dock` / taskbar state, `app.addRecentDocument`, `globalShortcut`,
 //! `powerSaveBlocker`, `screen`, the accent color, `ShareMenu`,
 //! `app.setAsDefaultProtocolClient`, `systemPreferences`' privacy access
-//! checks and `app.setLoginItemSettings`, plus a global input monitor and
-//! sound playback). The `system` feature turns it on.
+//! checks and `app.setLoginItemSettings`, plus a global input monitor, sound
+//! playback, speech to text and game controllers). The `system` feature
+//! turns it on.
 //!
 //! The app keeps a [`System`] in each document that uses it and calls it
 //! from any handler without a [`Host`]; the document implements
@@ -23,8 +24,9 @@
 //! `dialog open /a`, `dialog button 1 checked`, `notification-click ID`,
 //! `global-shortcut ACCEL`, `global-input key`, `permission accessibility
 //! on`, `open-files`, `receive PATH`, `power lock`, `push-token TOKEN`,
-//! `live-activity-answer ID ASK ANSWER`, `share-finish SERVICE`, …);
-//! registration there only flips the recorded state.
+//! `live-activity-answer ID ASK ANSWER`, `share-finish SERVICE`, `speech
+//! partial "TEXT"`, `gamepad a`, …); registration there only flips the
+//! recorded state.
 //!
 //! ```ignore
 //! // In a click handler:
@@ -80,10 +82,11 @@ use stencil_platform::{
 	self as platform, Accelerator, ClipboardData, Event, Host, HostError, Rect, ShareData,
 };
 pub use stencil_platform::{
-	AppPhase, Contents, DialogId, DialogResult, Display, FileFilter, GlobalInput, HapticCapability,
-	HapticFeedback, HapticOutcome, KeepAwake, LiveActivity, LiveActivityEnd, MessageBox,
-	MessageKind, Notification, NotificationAction, NotificationChannel, OpenDialog, Permission,
-	Pick, PickSource, PowerEvent, Progress, PushKey, PushService, PushToken, SaveDialog, Sound,
+	AppPhase, Contents, DialogId, DialogResult, Display, FileFilter, GamepadButton, GamepadEvent,
+	GamepadStick, GlobalInput, HapticCapability, HapticFeedback, HapticOutcome, KeepAwake, Listen,
+	LiveActivity, LiveActivityEnd, MessageBox, MessageKind, Notification, NotificationAction,
+	NotificationChannel, OpenDialog, Permission, Pick, PickSource, PowerEvent, Progress, PushKey,
+	PushService, PushToken, SaveDialog, Sound, SpeechAccess, SpeechError, SpeechEvent,
 };
 #[cfg(native)]
 use stencil_thread::{Builder, Qos};
@@ -105,6 +108,13 @@ pub trait HasSystem {
 	/// changed displays, or a failed [`System`] call (every driver; headless
 	/// through the extension's words).
 	fn system_event(&mut self, _event: &SystemEvent) {}
+
+	/// A controller's button or stick (Android; headless, the `gamepad`
+	/// word): whether the document takes it. What it leaves goes on to the
+	/// system, whose directional pad moves as arrow keys do.
+	fn gamepad(&mut self, _event: GamepadEvent) -> bool {
+		false
+	}
 }
 
 /// How the extension finds a document's [`HasSystem`] among its services
@@ -166,6 +176,7 @@ pub(crate) fn system_event(event: Event) -> Result<SystemEvent, Event> {
 		Event::SecondInstance { args, cwd } => SystemEvent::SecondInstance { args, cwd },
 		Event::GlobalShortcut(accelerator) => SystemEvent::GlobalShortcut(accelerator),
 		Event::GlobalInput(input) => SystemEvent::GlobalInput(input),
+		Event::Speech(speech) => SystemEvent::Speech(speech),
 		Event::Power(power) => SystemEvent::Power(power),
 		Event::AppPhase(phase) => SystemEvent::AppPhase(phase),
 		Event::AccentColor(color) => SystemEvent::AccentColor(color),
@@ -212,8 +223,8 @@ pub enum Call {
 /// Delivered on every driver: headless through the scenario's `dialog`,
 /// `notification-click`, `open-files`, `open-url`, `receive`,
 /// `second-instance`, `global-shortcut`, `global-input`, `power`, `app-phase`,
-/// `push-token`, `live-activity-token`, `live-activity-answer`, `share-finish`
-/// and `haptic-reply` commands.
+/// `push-token`, `live-activity-token`, `live-activity-answer`,
+/// `share-finish`, `speech` and `haptic-reply` commands.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SystemEvent {
 	/// A haptic request was submitted, refused, or answered by a headless
@@ -285,6 +296,10 @@ pub enum SystemEvent {
 	/// The user typed or scrolled anywhere on the system while the global
 	/// input monitor was on ([`System::set_input_monitor`]).
 	GlobalInput(GlobalInput),
+	/// The answer of [`System::check_speech`].
+	SpeechAccess(SpeechAccess),
+	/// What [`System::listen`] hears.
+	Speech(SpeechEvent),
 	/// The system slept, woke, locked or unlocked.
 	Power(PowerEvent),
 	/// A phone app became active, was interrupted or left the screen (never
@@ -425,6 +440,14 @@ enum Request {
 	PlaySound(&'static str, Sound),
 	/// Stop what plays under a key.
 	StopSound(&'static str),
+	/// Read whether the device can listen.
+	CheckSpeech,
+	/// Ask the user for what listening lacks.
+	AskSpeech,
+	/// Listen for speech.
+	Listen(Listen),
+	/// Stop listening, what was said settling first (`true`) or dropped.
+	StopListening(bool),
 }
 
 /// A URL-scheme / file-type call; blocking, so windows run it on a thread
@@ -508,6 +531,8 @@ struct State {
 	input_monitor:    bool,
 	/// A phone app keeps running for a while after it leaves the screen.
 	background_grace: bool,
+	/// The system's own bars are hidden.
+	bars_hidden:      bool,
 }
 
 /// A document's system integration beyond its window.
@@ -603,6 +628,11 @@ pub struct System {
 	accent:            Option<stencil_ui::color::Rgba>,
 	/// The displays at attach or their last change.
 	displays:          Vec<Display>,
+	/// The recognizer listens, or was asked to and did not end yet.
+	listening:         bool,
+	/// Headless: what [`System::check_speech`] answers.
+	#[cfg(native)]
+	speech_access:     SpeechAccess,
 	/// The share UI shown (what it shares, its anchor), until it finishes.
 	sharing:           Option<(ShareData, Rect)>,
 	/// The associations are registered (headless state; windows follow the
@@ -1151,6 +1181,62 @@ impl System {
 		self.set(|s| &mut s.background_grace, on);
 	}
 
+	/// Hides the system's status and navigation bars, for the app to fill the
+	/// screen, or shows them again; the user can still swipe them in for a
+	/// look (Android; no-op elsewhere).
+	pub fn set_system_bars(&mut self, shown: bool) {
+		self.set(|s| &mut s.bars_hidden, !shown);
+	}
+
+	/// Asks whether the device can turn speech into text ([`System::listen`])
+	/// or what it lacks: [`SystemEvent::SpeechAccess`] answers. Ask again when
+	/// the app comes back into view: the user may have been in the settings.
+	/// Always [`SpeechAccess::Unsupported`] off Android, and headless what
+	/// the `speech access` command set.
+	pub fn check_speech(&mut self) {
+		self.queue.push(Request::CheckSpeech);
+	}
+
+	/// Asks the user for what [`System::check_speech`] found missing: the
+	/// system's microphone prompt, the recognizer's page in the app store, or
+	/// its settings.
+	pub fn request_speech(&mut self) {
+		#[cfg(native)]
+		self.record(json!({ "op": "request-speech" }));
+		self.queue.push(Request::AskSpeech);
+	}
+
+	/// Listens for speech until [`System::stop_listening`], on through
+	/// pauses: [`SystemEvent::Speech`] hears it, last a
+	/// [`SpeechEvent::Ended`]. Listening already, it starts over, dropping
+	/// what did not settle.
+	pub fn listen(&mut self, listen: Listen) {
+		#[cfg(native)]
+		self.record(json!({
+			"op": "listen", "language": listen.language, "phrases": listen.phrases,
+		}));
+		self.listening = true;
+		self.queue.push(Request::Listen(listen));
+	}
+
+	/// Stops listening: with `keep` the words said so far settle first,
+	/// without it they are dropped. No-op when not listening.
+	pub fn stop_listening(&mut self, keep: bool) {
+		if !self.listening {
+			return;
+		}
+		self.listening = keep;
+		#[cfg(native)]
+		self.record(json!({ "op": "stop-listening", "keep": keep }));
+		self.queue.push(Request::StopListening(keep));
+	}
+
+	/// Whether it listens: asked to, and neither stopped with nothing kept nor
+	/// [`SpeechEvent::Ended`] yet.
+	pub const fn listening(&self) -> bool {
+		self.listening
+	}
+
 	/// Whether the app holds `permission` (cached; see [`System`] for when
 	/// windows re-read it); `None` where the platform has no such gate, and
 	/// headless until the `permission` command answers.
@@ -1383,6 +1469,36 @@ impl System {
 					tracing::trace!(key, "system request: stop sound");
 					host.stop_sound(key);
 				},
+				Request::CheckSpeech => {
+					#[cfg(target_os = "android")]
+					let access = host.speech_access();
+					#[cfg(not(target_os = "android"))]
+					let access = SpeechAccess::Unsupported;
+					tracing::debug!(?access, "system request: speech access");
+					self.events.push(SystemEvent::SpeechAccess(access));
+				},
+				Request::AskSpeech => {
+					tracing::debug!("system request: ask for speech recognition");
+					#[cfg(target_os = "android")]
+					host.request_speech();
+				},
+				Request::Listen(listen) => {
+					tracing::debug!(language = listen.language, "system request: listen");
+					#[cfg(target_os = "android")]
+					host.listen(&listen);
+					#[cfg(not(target_os = "android"))]
+					{
+						self.listening = false;
+						self
+							.events
+							.push(SystemEvent::Speech(SpeechEvent::Ended(Some(SpeechError::Access))));
+					}
+				},
+				Request::StopListening(keep) => {
+					tracing::debug!(keep, "system request: stop listening");
+					#[cfg(target_os = "android")]
+					host.stop_listening(keep);
+				},
 			}
 		}
 		if std::mem::take(&mut self.dirty) {
@@ -1495,6 +1611,11 @@ impl System {
 			#[cfg(target_os = "ios")]
 			host.set_background_grace(want.background_grace);
 		}
+		if want.bars_hidden != pushed.bars_hidden {
+			tracing::debug!(hidden = want.bars_hidden, "system state: system bars");
+			#[cfg(target_os = "android")]
+			host.show_system_bars(!want.bars_hidden);
+		}
 		for &gone in &pushed.shortcuts {
 			if !want.shortcuts.contains(&gone) {
 				host.unregister_global_shortcut(gone);
@@ -1547,6 +1668,7 @@ impl System {
 			SystemEvent::NotificationClicked { id, .. } => self.posted.retain(|n| n.id != *id),
 			SystemEvent::ShareFinished(_) => self.sharing = None,
 			SystemEvent::Associations { registered } => self.registered = *registered,
+			SystemEvent::Speech(SpeechEvent::Ended(_)) => self.listening = false,
 			_ => {},
 		}
 	}
@@ -1572,6 +1694,18 @@ impl System {
 					let event = job.simulate(&mut self.registered);
 					self.events.push(event);
 				},
+				Request::CheckSpeech => {
+					self
+						.events
+						.push(SystemEvent::SpeechAccess(self.speech_access));
+				},
+				// Nothing settles any more, so the recognizer has only this left
+				// to say; what is kept waits for the scenario's words.
+				Request::StopListening(false) => {
+					self
+						.events
+						.push(SystemEvent::Speech(SpeechEvent::Ended(None)));
+				},
 				_ => {},
 			}
 		}
@@ -1579,6 +1713,11 @@ impl System {
 			self.pushed.clone_from(&self.want);
 		}
 		copied
+	}
+
+	/// The `speech access` command: what the device can do from here on.
+	pub(crate) const fn set_speech_access(&mut self, access: SpeechAccess) {
+		self.speech_access = access;
 	}
 
 	/// Headless: the `permission` command's answer for `permission`.
@@ -1757,6 +1896,8 @@ impl System {
 			"secure_input": want.secure_input,
 			"inputMonitor": want.input_monitor,
 			"backgroundGrace": want.background_grace,
+			"systemBars": !want.bars_hidden,
+			"listening": self.listening,
 			"permissions": Permission::ALL
 				.into_iter()
 				.map(|p| (p.name().to_owned(), json!(self.permission(p))))

@@ -9026,6 +9026,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "stencil-tailnet"
+version = "0.1.0"
+dependencies = [
+ "flume",
+ "libc",
+ "libloading",
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "stencil-cfg",
+ "stencil-hash",
+ "stencil-i18n",
+ "stencil-net",
+ "stencil-thread",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "stencil-term"
 version = "0.1.0"
 dependencies = [
@@ -9885,6 +9905,7 @@ dependencies = [
  "stencil-settings",
  "stencil-spelling",
  "stencil-sshkey",
+ "stencil-tailnet",
  "stencil-term",
  "stencil-termview",
  "stencil-textbuf",

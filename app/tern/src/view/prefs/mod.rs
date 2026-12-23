@@ -368,6 +368,8 @@ pub struct Shape {
 	host:      Option<crate::session::hosts::HostId>,
 	push:      (Option<String>, bool),
 	samples:   Option<(u32, prompt::Look)>,
+	#[cfg(native)]
+	tailnets:  Option<Vec<crate::view::tailnet::sheet::Listed>>,
 }
 
 /// Snapshot of a host entry stored in [`TernPrefsModel`].
@@ -434,6 +436,10 @@ pub struct TernPrefsModel {
 	/// Hosts offered by connected peers.
 	#[cfg(native)]
 	pub(super) shared_hosts: Vec<crate::session::hosts::Offered>,
+	/// The tailnets signed in to, `None` where the build has no Tailscale
+	/// library.
+	#[cfg(native)]
+	pub(super) tailnets: Option<Vec<crate::view::tailnet::sheet::Listed>>,
 	/// Optional override for pinned `known_hosts` (automation fixture).
 	#[cfg(native)]
 	pub(super) known: Option<PathBuf>,
@@ -447,6 +453,8 @@ pub struct TernPrefsModel {
 	pub(super) phone: bool,
 	/// Whether this client is a phone/mobile build.
 	pub(super) phone_client: bool,
+	/// Whether the device has a second screen.
+	pub(super) two_screens: bool,
 	/// Where focus was outside the sheet as it opened.
 	pub(super) scope: Option<NodeId>,
 	/// Whether the active slot is in dark appearance.
@@ -927,6 +935,8 @@ impl PrefsModel for TernPrefsModel {
 			push,
 			samples: (page == Some(Page::Terminal) || search)
 				.then_some((self.zoom.to_bits(), self.prompt_look)),
+			#[cfg(native)]
+			tailnets: self.tailnets.clone(),
 		}
 	}
 
@@ -1081,6 +1091,8 @@ fn sync_from_app(app: &mut Tern, force_git: bool) {
 	#[cfg(native)]
 	let shared_hosts = app.session.shared_hosts();
 	#[cfg(native)]
+	let tailnets = crate::view::tailnet::sheet::offered();
+	#[cfg(native)]
 	let known = app.prefs.known.clone();
 	let local_host_plugins = app
 		.session
@@ -1141,6 +1153,7 @@ fn sync_from_app(app: &mut Tern, force_git: bool) {
 	#[cfg(native)]
 	{
 		m.shared_hosts = shared_hosts;
+		m.tailnets = tailnets;
 		m.known = known;
 	}
 	m.ephemeral = app.session.ephemeral();
@@ -1148,6 +1161,10 @@ fn sync_from_app(app: &mut Tern, force_git: bool) {
 	m.session_counts = (app.session.spaces.len(), app.session.tabs.len(), app.session.panes.len());
 	m.phone = stacked;
 	m.phone_client = super::phone::client(app);
+	#[cfg(native)]
+	{
+		m.two_screens = super::duo::possible(app);
+	}
 	m.dark_slot = app.dark_slot();
 	m.has_widget_bar = super::widgets::has_bar(app);
 	m.gpu = app.prefs.gpu.clone();

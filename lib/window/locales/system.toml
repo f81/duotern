@@ -763,6 +763,12 @@ vi = "giao diện chia sẻ đóng lại (headless)"
 zh-Hans = "分享界面关闭（无界面模式）"
 zh-Hant = "分享介面關閉（無介面模式）"
 
+[command.speech]
+en = "what the speech recognizer hears, or what listening lacks"
+
+[command.gamepad]
+en = "press a controller’s button or move its stick"
+
 [command.system]
 en = "dialogs, haptic capability and requests, notifications, shell calls, shares, Dock and window state, associations, input monitor, permissions, sounds (answered by dialog, haptic-reply, notification-click, push-token, live-activity-token, live-activity-answer, global-shortcut, global-input, permission, share-finish, …)"
 ar = "مربعات الحوار، ودعم الاستجابة اللمسية وطلباتها، والإشعارات، واستدعاءات الصدفة، والمشاركة، وحالة Dock والنوافذ، والارتباطات، ومراقب الإدخال، والأذونات، والأصوات (يُردّ عليها بالأوامر dialog وhaptic-reply وnotification-click وpush-token وlive-activity-token وlive-activity-answer وglobal-shortcut وglobal-input وpermission وshare-finish، …)"
@@ -3012,6 +3018,18 @@ ur = "system: آرگومنٹس کی متوقع تعداد 0 تھی، موصول�
 vi = "system: cần 0 đối số, nhận được {count}"
 zh-Hans = "system: 不接受参数，实际收到 {count} 个"
 zh-Hant = "system: 不接受引數，實際收到 {count} 個"
+
+[error.speech_usage]
+en = "speech: expected access ready|unsupported|missing|microphone|recognizer | listening | level N | partial TEXT | settled TEXT... | end [REASON]"
+
+[error.speech_not_listening]
+en = "speech: the document is not listening"
+
+[error.gamepad_usage]
+en = "gamepad: expected BUTTON [down|up|repeat] | left-stick|right-stick X Y"
+
+[error.gamepad_left]
+en = "gamepad: the document left it to the system"
 
 [error.unknown]
 en = "{head}: not a system command"

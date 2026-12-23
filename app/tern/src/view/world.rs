@@ -338,6 +338,13 @@ pub enum World {
 	/// The phone shell ([`super::phone::Script`]).
 	#[op(flatten)]
 	Phone(super::phone::Script),
+	/// A handheld's two screens ([`super::duo::Script`]).
+	#[op(flatten)]
+	Duo(super::duo::Script),
+	/// Signing in to Tailscale and joining a computer
+	/// ([`super::tailnet::Script`]).
+	#[op(flatten)]
+	Tailnet(super::tailnet::Script),
 	/// The Connect from mobile sheet ([`super::pair::Script`]).
 	#[cfg(desktop)]
 	#[op(flatten)]
@@ -1004,6 +1011,8 @@ impl scenario::World for World {
 			},
 			Self::Nav(command) => return command.run(app),
 			Self::Phone(script) => return script.run(app),
+			Self::Duo(script) => script.run(app),
+			Self::Tailnet(script) => script.run(app)?,
 			#[cfg(desktop)]
 			Self::Pair(script) => return script.run(app),
 			Self::Sess(command) => return command.run(app),
@@ -2578,6 +2587,8 @@ impl Tern {
 		state["crumbs"] = super::crumbs::state(self);
 		state["park"] = super::park::state(self);
 		state["phone"] = super::phone::state(self);
+		state["duo"] = super::duo::state(self);
+		state["tailnet"] = super::tailnet::state(self);
 		state["phone_sheet"] = super::phone_sheet::state(self);
 		state["softkeys"] = super::softkeys::state(self);
 		#[cfg(desktop)]

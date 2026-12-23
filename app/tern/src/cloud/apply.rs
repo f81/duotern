@@ -666,7 +666,7 @@ fn arrive(
 		// The newest omp reads what every older one wrote.
 		let newest = installed
 			.iter()
-			.max_by(|a, b| crate::managed::compare_versions(a.0, b.0))
+			.max_by(|a, b| crate::signed::compare_versions(a.0, b.0))
 			.map(|(_, file)| file)
 			.expect("omp is installed");
 		let file = job.join(SIGN_INS);

@@ -109,12 +109,13 @@ pub trait Driver {
 	fn request_frame_after(&mut self, ms: f64);
 
 	/// Opens `opening` beside the document: a window of its own (macOS,
-	/// Linux, Windows), a companion document headless, which the `target`
-	/// command reaches by its name. It closes with the document, or with
-	/// [`Driver::close`].
+	/// Linux, Windows; on Android it fills the device's other screen, and
+	/// waits for one it does not have), a companion document headless, which
+	/// the `target` command reaches by its name. It closes with the document,
+	/// or with [`Driver::close`].
 	///
 	/// # Errors
-	/// The host opens no other window (iOS, Android).
+	/// The host opens no other window (iOS).
 	fn open(&mut self, opening: Opening) -> Result<(), String>;
 
 	/// Brings the document named `name` that [`Driver::open`] opened to the
@@ -232,7 +233,7 @@ impl Opening {
 /// A document of any type that a driver opens ([`Opening`]).
 pub trait Open {
 	/// Opens it in a window of its own named `name`.
-	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	#[cfg(any(target_os = "macos", target_os = "linux", windows, target_os = "android"))]
 	fn window(
 		self: Box<Self>,
 		host: &mut stencil_platform::Host,
@@ -251,14 +252,14 @@ struct Opened<D: Doc> {
 	doc:        D,
 	/// Its extensions.
 	#[cfg_attr(
-		not(any(target_os = "macos", target_os = "linux", windows)),
-		expect(dead_code, reason = "only desktop hosts open documents in windows, which take them")
+		target_os = "ios",
+		expect(dead_code, reason = "iOS opens no documents in windows, which take them")
 	)]
 	extensions: Extensions<D>,
 }
 
 impl<D: Doc> Open for Opened<D> {
-	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	#[cfg(any(target_os = "macos", target_os = "linux", windows, target_os = "android"))]
 	fn window(
 		self: Box<Self>,
 		host: &mut stencil_platform::Host,

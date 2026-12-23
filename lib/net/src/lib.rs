@@ -3,7 +3,8 @@
 //! A node is its key ([`NodeId`]: a hybrid Ed448 + ML-DSA-44 key's, or until
 //! [`LEGACY_UNTIL`] a legacy Ed25519 one). A node reaches another over any
 //! of its [`Way`]s: UDP to a LAN or public address, to its address on
-//! Tailscale or Cloudflare Mesh ([`Network`], [`Interfaces`]), or, when no
+//! Tailscale or Cloudflare Mesh ([`Network`], [`Interfaces`]; a tailnet the
+//! process joined itself is an [`overlay`]), or, when no
 //! way answers, through the Stencil relay by id ([`relay`]). Whichever way
 //! answers, the TLS handshake proves the key, end to end, so a connection
 //! always names a proven peer ([`PeerInfo`]).
@@ -36,6 +37,9 @@
 //! - [`limit`]: the failed-authentication rate limiter.
 //! - [`frame`]: length-prefixed frames on a stream.
 //! - [`probe`]: whose key answers at an address.
+//! - [`overlay`]: networks the process is on by itself (an embedded tailnet
+//!   node), which the endpoints' socket sends their addresses' datagrams
+//!   through instead of the system's network.
 //! - [`tailscale`]: who a tailnet peer is (`whois`) and which peers there are,
 //!   from tailscaled.
 //! - [`close`]: the application close codes on a node's connections.
@@ -59,6 +63,7 @@ pub mod limit;
 pub mod live;
 mod network;
 mod node;
+pub mod overlay;
 mod peer;
 pub mod pins;
 #[cfg(feature = "server")]

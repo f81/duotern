@@ -8,11 +8,26 @@
 //! (GRO-coalesced datagrams one by one). Datagrams for a relayed peer's
 //! synthetic address ([`is_relayed`]) go to the relay link, one per GSO
 //! segment; those for a peer with a sidecar ([`UdpHandle::attach_sidecar`])
-//! go out that socket; everything else goes out the UDP socket as noq's own
-//! Tokio socket sends it (GSO and GRO kept). Relayed datagrams come up with
-//! their peer's synthetic address, a sidecar's with its peer's. Errors other
-//! than a full socket buffer are logged and the datagram dropped, as noq's
-//! own socket does: an error returned to noq would end the connection.
+//! go out that socket; those for an address an [`overlay`] reaches (a
+//! tailnet the process joined itself) go out a socket on that overlay, one
+//! send per GSO segment; everything else goes out the UDP socket as noq's
+//! own Tokio socket sends it (GSO and GRO kept). Relayed datagrams come up
+//! with their peer's synthetic address, a sidecar's and an overlay's with
+//! its peer's, in the family noq knows the UDP socket's peers by. Errors
+//! other than a full socket buffer are logged and the datagram dropped, as
+//! noq's own socket does: an error returned to noq would end the
+//! connection.
+//!
+//! An overlay socket opens with the first datagram for its overlay and
+//! address family, and is shared by the mux, its senders and its
+//! [`UdpHandle`]s; it closes when they are gone, or with the first
+//! datagram after its overlay was removed. A fresh mux ([`live::rebind`]
+//! makes one) opens its own sockets again the same way, and the old mux's
+//! close with it. A datagram that cannot go out (no socket opens while the
+//! overlay's network is down, a send fails) is lost, as one on the UDP
+//! socket would be. What an overlay socket receives joins the sidecars'
+//! queue; STUN messages and probes among it are dropped, as a sidecar
+//! drops them, and a mux that is gone hears nothing.
 //!
 //! A receive error returned to noq ends the endpoint for good, so a UDP
 //! socket the system took away (iOS reclaims a suspended app's sockets:
@@ -42,13 +57,14 @@ use noq::{
 	AsyncUdpSocket, UdpSender,
 	udp::{RecvMeta, Transmit, UdpSocketState},
 };
-use parking_lot::{RwLock, RwLockReadGuard};
+use parking_lot::{Mutex, RwLock, RwLockReadGuard};
 use tokio::io::Interest;
 
 use super::stun;
 use crate::{
 	direct::Permits,
-	live,
+	live, overlay,
+	overlay::{Deliver, Overlay, OverlaySocket},
 	relay::{RelayLink, Relayed, is_relayed},
 };
 
@@ -238,16 +254,152 @@ impl Sidecar {
 	}
 }
 
+/// The sockets a [`Mux`] has open on [`Overlay`]s, shared by it, its senders
+/// and its [`UdpHandle`]s.
+struct Overlays {
+	/// Where the UDP socket is bound: the family noq knows peers by.
+	local: SocketAddr,
+	/// Hands what the sockets receive to the [`Mux`] (the sidecars' queue).
+	tx:    flume::Sender<RawPacket>,
+	/// The registry's version ([`overlay::epoch`]) the sockets were last
+	/// checked against.
+	seen:  AtomicU64,
+	/// The sockets open.
+	held:  Mutex<Vec<Held>>,
+}
+
+/// A socket open on an overlay.
+struct Held {
+	/// The overlay.
+	overlay: Arc<dyn Overlay>,
+	/// Whether the socket is an IPv6 one (else IPv4).
+	v6:      bool,
+	/// The socket.
+	socket:  Arc<dyn OverlaySocket>,
+}
+
+impl Overlays {
+	/// None open yet; datagrams they receive go to `tx`, from senders
+	/// named in the family of `local`, the UDP socket's address.
+	fn new(local: SocketAddr, tx: flume::Sender<RawPacket>) -> Arc<Self> {
+		Arc::new(Self { local, tx, seen: AtomicU64::new(0), held: Mutex::default() })
+	}
+
+	/// Sends `contents` (one datagram per `segment_size`, when it is
+	/// several) to `to` over the overlay that reaches it; `None` when none
+	/// does and the UDP socket carries it. The send itself never blocks.
+	///
+	/// A process that never added an overlay costs one atomic load.
+	///
+	/// # Errors
+	/// When no socket opens on the overlay or it drops a datagram.
+	fn send(
+		&self,
+		to: SocketAddr,
+		contents: &[u8],
+		segment_size: Option<usize>,
+	) -> Option<io::Result<()>> {
+		let epoch = overlay::epoch();
+		if epoch == 0 {
+			return None;
+		}
+		if self.seen.load(Ordering::Relaxed) != epoch {
+			self.seen.store(epoch, Ordering::Relaxed);
+			self.close_removed();
+		}
+		let to = canonical(to);
+		let overlay = overlay::reaching(to.ip())?;
+		Some(self.socket(&overlay, to.ip()).and_then(|socket| {
+			let size = segment_size.unwrap_or(contents.len()).max(1);
+			contents
+				.chunks(size)
+				.try_for_each(|segment| socket.send(to, segment))
+		}))
+	}
+
+	/// The socket on `overlay` for `ip`'s family, opened if none is.
+	///
+	/// # Errors
+	/// When the overlay opens none.
+	fn socket(&self, overlay: &Arc<dyn Overlay>, ip: IpAddr) -> io::Result<Arc<dyn OverlaySocket>> {
+		let v6 = ip.is_ipv6();
+		let mut held = self.held.lock();
+		if let Some(open) = held
+			.iter()
+			.find(|open| open.v6 == v6 && Arc::ptr_eq(&open.overlay, overlay))
+		{
+			return Ok(Arc::clone(&open.socket));
+		}
+		let local = self.local;
+		let tx = self.tx.clone();
+		let deliver: Deliver = Arc::new(move |from: SocketAddr, datagram: &[u8]| {
+			// Stray STUN and probes are no QUIC: noq never sees them.
+			if stun::is_stun(datagram) || is_punch(datagram) {
+				return;
+			}
+			let packet = RawPacket {
+				from: in_family(local, canonical(from)),
+				data: Bytes::copy_from_slice(datagram),
+			};
+			// A full queue drops it; a mux that is gone hears nothing.
+			let _ = tx.try_send(packet);
+		});
+		let socket = overlay.socket(ip, deliver)?;
+		held.push(Held { overlay: Arc::clone(overlay), v6, socket: Arc::clone(&socket) });
+		Ok(socket)
+	}
+
+	/// Closes the sockets of overlays that are no longer added.
+	fn close_removed(&self) {
+		let removed = {
+			let mut held = self.held.lock();
+			let (kept, removed): (Vec<_>, Vec<_>) = std::mem::take(&mut *held)
+				.into_iter()
+				.partition(|open| overlay::contains(&open.overlay));
+			*held = kept;
+			removed
+		};
+		// Closing may wait for the overlay's own threads: not under the lock.
+		drop(removed);
+	}
+}
+
+/// Whether a failure may be logged now, at most once per [`LOG_EVERY`]
+/// ([`log_failed`] and [`log_overlay_failed`] share `last_error`).
+fn log_due(last_error: &mut Option<Instant>) -> bool {
+	let now = Instant::now();
+	let due = last_error.is_none_or(|last| now.duration_since(last) > LOG_EVERY);
+	if due {
+		*last_error = Some(now);
+	}
+	due
+}
+
 /// Logs a failed send of `transmit`, at most once per [`LOG_EVERY`].
 fn log_failed(last_error: &mut Option<Instant>, error: &io::Error, transmit: &Transmit<'_>) {
-	let now = Instant::now();
-	if last_error.is_none_or(|last| now.duration_since(last) > LOG_EVERY) {
-		*last_error = Some(now);
+	if log_due(last_error) {
 		tracing::warn!(
 			%error,
 			destination = %transmit.destination,
 			len = transmit.contents.len(),
 			"the node's UDP send failed"
+		);
+	}
+}
+
+/// Logs a failed send of `transmit` over an overlay, at most once per
+/// [`LOG_EVERY`].
+fn log_overlay_failed(
+	last_error: &mut Option<Instant>,
+	error: &io::Error,
+	transmit: &Transmit<'_>,
+) {
+	if log_due(last_error) {
+		tracing::warn!(
+			%error,
+			destination = %transmit.destination,
+			len = transmit.contents.len(),
+			"the node's overlay send failed"
 		);
 	}
 }
@@ -268,6 +420,8 @@ pub struct UdpHandle {
 	sidecars:   Arc<Sidecars>,
 	/// Hands what sidecars receive to the [`Mux`].
 	sidecar_tx: flume::Sender<RawPacket>,
+	/// The sockets on overlays.
+	overlays:   Arc<Overlays>,
 }
 
 impl UdpHandle {
@@ -278,11 +432,17 @@ impl UdpHandle {
 
 	/// Sends `payload` to `to` from the UDP socket, past noq and the permits.
 	///
-	/// An IPv4 `to` is mapped into IPv6 for a dual-stack socket.
+	/// An IPv4 `to` is mapped into IPv6 for a dual-stack socket. A `to` an
+	/// [`overlay`] reaches goes over it instead; nothing a probe's reply
+	/// carries comes back from there, as the overlay's sockets drop STUN
+	/// messages and probes.
 	///
 	/// # Errors
 	/// When the socket refuses the datagram.
 	pub async fn send_raw(&self, to: SocketAddr, payload: &[u8]) -> io::Result<()> {
+		if let Some(sent) = self.overlays.send(to, payload, None) {
+			return sent;
+		}
 		let bound = Arc::clone(&self.udp.current());
 		bound.io.send_to(payload, in_family(bound.addr, to)).await?;
 		Ok(())
@@ -392,7 +552,8 @@ impl fmt::Debug for UdpHandle {
 	}
 }
 
-/// The node endpoint's socket: UDP, the relay link, and sidecars.
+/// The node endpoint's socket: UDP, the relay link, sidecars, and sockets on
+/// overlays.
 ///
 /// STUN and probes on the UDP socket are set aside for the [`UdpHandle`];
 /// noq gets the rest.
@@ -405,6 +566,8 @@ pub struct Mux {
 	sidecar:  Pin<Box<flume::r#async::RecvStream<'static, RawPacket>>>,
 	/// The sidecars, for the senders.
 	sidecars: Arc<Sidecars>,
+	/// The sockets on overlays, for the senders.
+	overlays: Arc<Overlays>,
 	/// Which source is read first next time (they rotate, so none starves
 	/// another).
 	turn:     u8,
@@ -438,6 +601,7 @@ impl Mux {
 		let (punch_tx, punch_rx) = flume::bounded(PUNCH_QUEUE);
 		let (sidecar_tx, sidecar_rx) = flume::bounded(SIDECAR_QUEUE);
 		let sidecars = Arc::new(Sidecars::new());
+		let overlays = Overlays::new(udp.current().addr, sidecar_tx.clone());
 		let handle = UdpHandle {
 			udp: udp.clone(),
 			stun_rx,
@@ -445,12 +609,14 @@ impl Mux {
 			permits: permits.clone(),
 			sidecars: Arc::clone(&sidecars),
 			sidecar_tx,
+			overlays: Arc::clone(&overlays),
 		};
 		let mux = Self {
 			udp,
 			relay,
 			sidecar: Box::pin(sidecar_rx.into_stream()),
 			sidecars,
+			overlays,
 			turn: 0,
 			permits,
 			stun_tx,
@@ -637,6 +803,7 @@ impl AsyncUdpSocket for Mux {
 			udp:        self.udp.clone(),
 			relay:      self.relay.as_ref().map(|(link, _)| link.clone()),
 			sidecars:   Arc::clone(&self.sidecars),
+			overlays:   Arc::clone(&self.overlays),
 			permits:    self.permits.clone(),
 			writable:   None,
 			last_error: None,
@@ -685,6 +852,8 @@ struct MuxSender {
 	relay:      Option<RelayLink>,
 	/// The sidecars.
 	sidecars:   Arc<Sidecars>,
+	/// The sockets on overlays.
+	overlays:   Arc<Overlays>,
 	/// Where it may send direct datagrams (an endpoint that serves).
 	permits:    Option<Arc<Permits>>,
 	/// Waits for the UDP socket or a sidecar to take more, after a full
@@ -730,6 +899,18 @@ impl UdpSender for MuxSender {
 					},
 				}
 			}
+		}
+		if let Some(sent) =
+			this
+				.overlays
+				.send(transmit.destination, transmit.contents, transmit.segment_size)
+		{
+			// A datagram the overlay cannot carry is lost, as on the UDP
+			// socket.
+			if let Err(error) = sent {
+				log_overlay_failed(&mut this.last_error, &error, transmit);
+			}
+			return Poll::Ready(Ok(()));
 		}
 		if let Some(permits) = &this.permits
 			&& !permits.allows(transmit.destination, Instant::now())
@@ -783,9 +964,150 @@ mod tests {
 	use tokio::{net::UdpSocket, time::timeout};
 
 	use super::*;
+	use crate::overlay::Reach;
 
 	/// How long a test waits for a datagram.
 	const PATIENCE: Duration = Duration::from_secs(5);
+
+	/// How long a test waits for a datagram that must not come.
+	const SILENCE: Duration = Duration::from_millis(200);
+
+	/// The port of a [`Fabric`]'s first socket.
+	const FABRIC_PORT: u16 = 7000;
+
+	/// A network in process: its sockets take the addresses it was given
+	/// as their own, in the order they open, and carry datagrams to one
+	/// another.
+	struct Fabric {
+		/// The addresses it reaches: its sockets' and others.
+		reached: Vec<IpAddr>,
+		/// The addresses its sockets take.
+		homes:   Vec<IpAddr>,
+		/// Its sockets, and what went nowhere.
+		ends:    Arc<Ends>,
+	}
+
+	/// What a [`Fabric`]'s sockets share.
+	#[derive(Default)]
+	struct Ends {
+		/// Each open socket's address, and what takes its datagrams.
+		open: Mutex<Vec<(SocketAddr, Deliver)>>,
+		/// What was sent to an address no socket has: where, and the bytes.
+		lost: Mutex<Vec<(SocketAddr, Vec<u8>)>>,
+	}
+
+	/// A [`Fabric`]'s socket.
+	struct FabricSocket {
+		/// Where it is.
+		addr: SocketAddr,
+		/// What the fabric's sockets share.
+		ends: Arc<Ends>,
+	}
+
+	impl Fabric {
+		/// A fabric whose sockets take `homes`, and that reaches them and
+		/// `others`.
+		fn new(homes: &[&str], others: &[&str]) -> Arc<Self> {
+			let parse = |texts: &[&str]| -> Vec<IpAddr> {
+				texts
+					.iter()
+					.map(|text| text.parse().expect("address"))
+					.collect()
+			};
+			let homes = parse(homes);
+			let mut reached = parse(others);
+			reached.extend(&homes);
+			Arc::new(Self { reached, homes, ends: Arc::default() })
+		}
+
+		/// Where the `n`th socket of a family (0-based, in the order they
+		/// open) is.
+		fn home(&self, v6: bool, n: u16) -> SocketAddr {
+			let ip = self
+				.homes
+				.iter()
+				.filter(|ip| ip.is_ipv6() == v6)
+				.nth(usize::from(n))
+				.expect("a home for the socket");
+			SocketAddr::new(*ip, FABRIC_PORT + n)
+		}
+
+		/// How many sockets are open.
+		fn open(&self) -> usize {
+			self.ends.open.lock().len()
+		}
+
+		/// What went nowhere since the last call.
+		fn lost(&self) -> Vec<(SocketAddr, Vec<u8>)> {
+			std::mem::take(&mut *self.ends.lost.lock())
+		}
+	}
+
+	impl Overlay for Fabric {
+		fn reaches(&self, ip: IpAddr) -> Reach {
+			if self.reached.contains(&ip) {
+				Reach::Yes
+			} else {
+				Reach::No
+			}
+		}
+
+		fn socket(&self, ip: IpAddr, deliver: Deliver) -> io::Result<Arc<dyn OverlaySocket>> {
+			let v6 = ip.is_ipv6();
+			let mut open = self.ends.open.lock();
+			let n = open.iter().filter(|(addr, _)| addr.is_ipv6() == v6).count();
+			let addr = self.home(v6, u16::try_from(n).expect("a few sockets"));
+			open.push((addr, deliver));
+			Ok(Arc::new(FabricSocket { addr, ends: Arc::clone(&self.ends) }))
+		}
+	}
+
+	impl OverlaySocket for FabricSocket {
+		fn send(&self, to: SocketAddr, datagram: &[u8]) -> io::Result<()> {
+			let deliver = self
+				.ends
+				.open
+				.lock()
+				.iter()
+				.find(|(addr, _)| *addr == to)
+				.map(|(_, deliver)| Arc::clone(deliver));
+			match deliver {
+				Some(deliver) => deliver(self.addr, datagram),
+				None => self.ends.lost.lock().push((to, datagram.to_vec())),
+			}
+			Ok(())
+		}
+	}
+
+	impl Drop for FabricSocket {
+		fn drop(&mut self) {
+			self.ends.open.lock().retain(|(addr, _)| *addr != self.addr);
+		}
+	}
+
+	/// A [`Fabric`] added to the registry until it is dropped: a failing
+	/// test leaves no overlay to the others.
+	struct Joined(Arc<dyn Overlay>);
+
+	impl Joined {
+		/// Adds `fabric`.
+		fn new(fabric: &Arc<Fabric>) -> Self {
+			let overlay: Arc<dyn Overlay> = Arc::clone(fabric) as Arc<dyn Overlay>;
+			overlay::add(Arc::clone(&overlay));
+			Self(overlay)
+		}
+
+		/// Removes it now.
+		fn leave(&self) {
+			overlay::remove(&self.0);
+		}
+	}
+
+	impl Drop for Joined {
+		fn drop(&mut self) {
+			self.leave();
+		}
+	}
 
 	/// A mux on a fresh loopback socket.
 	fn loopback_mux() -> (Mux, UdpHandle) {
@@ -812,9 +1134,19 @@ mod tests {
 
 	/// Sends `contents` to `to` through `mux` as noq would.
 	async fn noq_sends(mux: &Mux, to: SocketAddr, contents: &[u8]) {
+		noq_sends_segments(mux, to, contents, None).await;
+	}
+
+	/// Sends `contents` to `to` through `mux` as noq would, as one GSO
+	/// transmit of datagrams `segment_size` long when it is given.
+	async fn noq_sends_segments(
+		mux: &Mux,
+		to: SocketAddr,
+		contents: &[u8],
+		segment_size: Option<usize>,
+	) {
 		let mut sender = mux.create_sender();
-		let transmit =
-			Transmit { destination: to, ecn: None, contents, segment_size: None, src_ip: None };
+		let transmit = Transmit { destination: to, ecn: None, contents, segment_size, src_ip: None };
 		poll_fn(|cx| sender.as_mut().poll_send(&transmit, cx))
 			.await
 			.expect("the send succeeds");
@@ -902,5 +1234,117 @@ mod tests {
 		.expect("the idle sidecar goes");
 		noq_sends(&mux, peer_addr, &[0xc3; 24]).await;
 		assert_eq!(next_datagram(&peer).await, (vec![0xc3; 24], handle.local_addr()));
+	}
+
+	/// Two muxes on dual-stack sockets reach each other over an overlay,
+	/// IPv4 and IPv6 peers alike: a GSO transmit arrives as its segments,
+	/// from the sender's address in the family noq knows it by.
+	#[tokio::test]
+	async fn an_overlay_carries_datagrams_both_ways_with_the_senders_address() {
+		let dual = || live::bind_udp(SocketAddr::from((Ipv6Addr::UNSPECIFIED, 0)));
+		// A host without IPv6 has no dual-stack socket to test.
+		let (Ok(first), Ok(second)) = (dual(), dual()) else {
+			return;
+		};
+		let (mut one, one_handle) = Mux::new(first, None, None).expect("the mux registers");
+		let (mut two, two_handle) = Mux::new(second, None, None).expect("the mux registers");
+		let fabric =
+			Fabric::new(&["192.0.2.171", "192.0.2.172", "2001:db8:7e57::1", "2001:db8:7e57::2"], &[]);
+		let _joined = Joined::new(&fabric);
+		let segments = [vec![1_u8; 20], vec![2; 20], vec![3; 7]];
+		let gso = segments.concat();
+
+		for v6 in [false, true] {
+			// A socket's address as the dual-stack UDP socket's noq knows it.
+			let noq_addr = |n: u16| match fabric.home(v6, n) {
+				SocketAddr::V4(v4) => SocketAddr::new(IpAddr::V6(v4.ip().to_ipv6_mapped()), v4.port()),
+				other => other,
+			};
+			let (one_at, two_at) = (noq_addr(0), noq_addr(1));
+
+			// The first mux's first datagram opens its socket; nobody is
+			// at the other address yet, so it is lost on the overlay.
+			noq_sends(&one, two_at, b"anybody").await;
+			assert_eq!(fabric.lost(), vec![(fabric.home(v6, 1), b"anybody".to_vec())]);
+
+			noq_sends(&two, one_at, b"hello").await;
+			assert_eq!(noq_hears(&mut one).await, vec![(two_at, b"hello".to_vec())]);
+
+			noq_sends_segments(&one, two_at, &gso, Some(20)).await;
+			let heard = noq_hears(&mut two).await;
+			assert_eq!(
+				heard,
+				segments
+					.iter()
+					.map(|s| (one_at, s.clone()))
+					.collect::<Vec<_>>()
+			);
+
+			noq_sends_segments(&two, one_at, &gso, Some(20)).await;
+			let heard = noq_hears(&mut one).await;
+			assert_eq!(
+				heard,
+				segments
+					.iter()
+					.map(|s| (two_at, s.clone()))
+					.collect::<Vec<_>>()
+			);
+		}
+		assert_eq!(fabric.open(), 4, "one socket per mux and family");
+
+		drop((one, one_handle, two, two_handle));
+		assert_eq!(fabric.open(), 0, "the sockets close with their muxes");
+	}
+
+	/// An address no overlay reaches goes out the UDP socket while one is
+	/// added, one it reaches does not, and after it was removed the UDP
+	/// socket carries that too and the overlay's socket is closed.
+	#[tokio::test]
+	async fn an_overlay_takes_only_its_addresses_and_leaves_with_its_removal() {
+		// A host without IPv6 has no loopback peer on it to test.
+		let Ok(socket) = live::bind_udp(SocketAddr::from((Ipv6Addr::UNSPECIFIED, 0))) else {
+			return;
+		};
+		let Ok(on_ipv6) = UdpSocket::bind("[::1]:0").await else {
+			return;
+		};
+		let (mux, handle) = Mux::new(socket, None, None).expect("the mux registers");
+		let on_ipv4 = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+		let on_ipv6_addr = on_ipv6.local_addr().unwrap();
+		let port = handle.local_addr().port();
+		let mapped = |addr: SocketAddr| match addr {
+			SocketAddr::V4(v4) => SocketAddr::new(IpAddr::V6(v4.ip().to_ipv6_mapped()), v4.port()),
+			other => other,
+		};
+		// The overlay reaches the IPv6 loopback peer, and no other test sends
+		// to that address.
+		let fabric = Fabric::new(&["2001:db8:7e57::51"], &["::1"]);
+		let joined = Joined::new(&fabric);
+
+		noq_sends(&mux, mapped(on_ipv4.local_addr().unwrap()), b"not reached").await;
+		assert_eq!(
+			next_datagram(&on_ipv4).await,
+			(b"not reached".to_vec(), SocketAddr::from(([127, 0, 0, 1], port)))
+		);
+		assert!(fabric.lost().is_empty());
+
+		noq_sends(&mux, on_ipv6_addr, b"reached").await;
+		assert_eq!(fabric.lost(), vec![(on_ipv6_addr, b"reached".to_vec())]);
+		assert!(
+			timeout(SILENCE, on_ipv6.recv_from(&mut [0_u8; 64]))
+				.await
+				.is_err(),
+			"the UDP socket sent nothing"
+		);
+		assert_eq!(fabric.open(), 1);
+
+		joined.leave();
+		noq_sends(&mux, on_ipv6_addr, b"back").await;
+		assert_eq!(
+			next_datagram(&on_ipv6).await,
+			(b"back".to_vec(), SocketAddr::from((Ipv6Addr::LOCALHOST, port)))
+		);
+		assert!(fabric.lost().is_empty());
+		assert_eq!(fabric.open(), 0, "the removed overlay's socket closed");
 	}
 }

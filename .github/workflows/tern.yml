@@ -34,7 +34,7 @@ name: Tern
 # Linux: macOS, Windows and Android
 # builds are cross-compiled, signed, notarized and packaged there.
 # Jobs run on Namespace runners, the Linux ones in the image of
-# tools/ci/namespace/Dockerfile (toolchains and SDKs), except the Linux and
+# tools/ci/namespace/Dockerfile (toolchains, Go and SDKs), except the Linux and
 # Windows smoke legs, on GitHub's. Each build leg keeps target/ on its own
 # cache volume. Run this by hand on main to warm the cache for a release.
 # Five legs build at a time, which leaves the CI gate room beside them.
@@ -264,8 +264,18 @@ jobs:
          - *image
 
          # .cargo/config.toml's checksum freshness reuses the cached target/
-         # (linux-x86_64's container one in target/almalinux).
-         - *cache
+         # (linux-x86_64's container one in target/almalinux). The Android
+         # legs also keep Go's module and build caches beside Cargo's, for
+         # the tailnet library (tools/tailnet/build.sh); the other legs build
+         # no Go. Otherwise this is the `web` job's step.
+         - name: Mount the build cache
+           uses: namespacelabs/nscloud-cache-action@1124a6f3ce44e5cf84cc22111530961f4d2a15f9 # v1
+           with:
+              path: |
+                 target
+                 ~/.cargo/registry
+                 ~/.cargo/git
+              cache: ${{ startsWith(matrix.target, 'android-') && 'go' || '' }}
          - *mtimes
 
          # The Developer ID identity (PKCS #12) and the App Store Connect API

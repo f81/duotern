@@ -9,7 +9,9 @@ use stencil_input::{
 	PencilGesture, Pointer, PointerButton, ScrollPhase, SwipeDirection,
 };
 
-use crate::{Accelerator, AppPhase, DialogId, DialogResult, PowerEvent, Rect, Vec2};
+#[cfg(feature = "speech")]
+use crate::SpeechEvent;
+use crate::{Accelerator, AppPhase, DialogId, DialogResult, GamepadEvent, PowerEvent, Rect, Vec2};
 #[cfg(feature = "webview")]
 use crate::{WebViewEvent, WebViewId};
 
@@ -244,6 +246,13 @@ pub enum Event {
 		/// `true` for key down, `false` for key up.
 		down:      bool,
 	},
+	/// A controller's button or stick (Android). Returning false leaves the
+	/// press to the system: a directional pad then moves as arrow keys do,
+	/// and B goes back.
+	Gamepad(GamepadEvent),
+	/// What `Host::listen` hears (Android).
+	#[cfg(feature = "speech")]
+	Speech(SpeechEvent),
 	/// Committed text (typing or IME commit) for the focused text field.
 	Text(String),
 	/// IME composition (marked) text; empty `text` ends the composition.

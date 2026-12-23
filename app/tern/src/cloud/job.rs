@@ -63,7 +63,6 @@ use crate::{
 		Launch,
 		hosts::{self, StartTab},
 	},
-	update,
 };
 
 /// Development override for the x86-64 Linux distribution URL.
@@ -1426,7 +1425,7 @@ pub(crate) fn builds() -> Result<Builds, String> {
 		} else {
 			// The machine reads what this window writes: the same version
 			// when it is published for the target.
-			let offer = update::matching(target)?;
+			let offer = crate::builds::matching(target)?;
 			Build { url: offer.download, sha256: offer.sha256 }
 		};
 		builds.insert(target.to_owned(), build);

@@ -64,6 +64,8 @@ audio = [
 ]
 # Playing sounds (`Host::play_sound`), through `audio`.
 sound = ["audio"]
+# Speech to text by the system's recognizer (`Host::listen`, `Event::Speech`; Android).
+speech = []
 # The global input monitor (`Host::set_input_monitor`, `Event::GlobalInput`).
 global-input = []
 # Registering file types and URL schemes with the system (`register_associations`).

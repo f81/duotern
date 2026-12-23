@@ -458,7 +458,7 @@ impl HostLink {
 	}
 
 	/// Whether its last connection attempt failed.
-	pub(super) const fn failed(&self) -> bool {
+	pub const fn failed(&self) -> bool {
 		matches!(self.state, HostState::Failed(_))
 	}
 

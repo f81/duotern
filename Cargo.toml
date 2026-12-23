@@ -94,6 +94,7 @@ tern-surface = { path = "app/tern-surface" }
 stencil-svg = { path = "lib/svg" }
 stencil-svg-gfx = { path = "lib/svg-gfx" }
 stencil-xml = { path = "lib/xml" }
+stencil-tailnet = { path = "lib/tailnet" }
 stencil-term = { path = "lib/term" }
 stencil-termview = { path = "lib/termview" }
 tern-icons = { path = "app/tern-icons" }
@@ -320,8 +321,9 @@ libc = { version = "0.2.189", features = ["extra_traits"] }
 # stencil-canvas: Apple Freeform pasteboard flavors decoded for paste.
 libfreeform = "2.1.0"
 # stencil-screen (Linux): libpipewire for Wayland screen capture, loaded at
-# run time so hosts without PipeWire still start. 0.8, the version ash and
-# khronos-egl build on, so it compiles once (0.9 is out).
+# run time so hosts without PipeWire still start; stencil-tailnet: its Go
+# library. 0.8, the version ash and khronos-egl build on, so it compiles once
+# (0.9 is out).
 libloading = "0.8.9"
 # tern (Apple): `mi_option_set` to retag mimalloc's OS memory; same version
 # `mimalloc` builds on, so the C library compiles once.
@@ -1314,10 +1316,11 @@ rustflags = ["-Zlocation-detail=none", "--cfg=stencil_shipping", "-Zthreads=8"]
 # requested display frame; the patch reports it as PollEvent::Wake, which the
 # platform looper ignores, so it only silences that per-frame error. It also
 # resolves AMotionEvent_getActionButton (API 33) at runtime, which linked
-# directly kept Tern from loading on Android 12 and older. The changes are also
+# directly kept Tern from loading on Android 12 and older, and gives
+# NativeActivity's KeyEvent the flags GameActivity's has. The changes are also
 # kept as vendor/android-activity.patch, to reapply on an upgrade; drop them
 # once upstream stops treating callback results as errors and linking API 33
-# symbols.
+# symbols, and has those flags.
 # khronos-egl 6.0.0 with a `// stencil patch:` fix: a failed EGL call whose
 # driver set no error (Mesa's Intel driver under Wayland, presenting through
 # stencil-gfx's GL backend) panicked unwrapping `eglGetError`'s `SUCCESS`; it

@@ -2121,9 +2121,15 @@ fn keyed(app: &Tern) -> Option<u64> {
 	front.or_else(|| shown(app).map(|t| t.focus))
 }
 
+/// Whether the stage shows a split tab a pane at a time: on the phone, and
+/// on the upper of two screens.
+const fn one_pane(app: &Tern) -> bool {
+	super::phone::on(app) || app.is_duo()
+}
+
 /// Where tab `tab` lays out its tree panes (fractions of the stage) and its
-/// dividers: its split, or its focused leaf alone while zoomed or on the
-/// phone (`one`), which shows a split tab a pane at a time.
+/// dividers: its split, or its focused leaf alone while zoomed or where a
+/// split shows a pane at a time (`one`, [`one_pane`]).
 fn arrangement(tab: &Tab, one: bool) -> (Vec<(u64, Rect)>, Vec<Divider>) {
 	if tab.zoomed || one {
 		(vec![(tab.focused_leaf(), crate::layout::FULL)], Vec::new())
@@ -2154,7 +2160,7 @@ pub(super) fn resting(app: &Tern) -> bool {
 /// mounted, in a tab the stage does not show.
 fn cold(app: &Tern) -> Option<u64> {
 	let shown = shown(app).map(|t| t.id);
-	let one = super::phone::on(app);
+	let one = one_pane(app);
 	let (order, _) = app.session.sync_order();
 	order.into_iter().find(|&id| {
 		let view = app.stage.pane(id);
@@ -2397,10 +2403,11 @@ fn sync(app: &mut Tern, change: Change) {
 	}
 	let alive: Vec<u64> = app.session.panes.iter().map(|p| p.id).collect();
 	let tab = shown(app).cloned();
-	// The phone shell shows a split tab a pane at a time: the focused one,
-	// as a zoom would (its drawer lists the others). The session hears it:
-	// what it announces depends on which panes are in sight.
-	let one = super::phone::on(app);
+	// The phone shell and the upper of two screens show a split tab a pane at
+	// a time: the focused one, as a zoom would (the phone's drawer and the
+	// lower screen list the others). The session hears it: what it announces
+	// depends on which panes are in sight.
+	let one = one_pane(app);
 	app.session.solo = one;
 	let (rects, dividers) = tab.as_ref().map_or_default(|t| arrangement(t, one));
 	// PiPs: which tree panes popped out, which PiPs docked (their entrance

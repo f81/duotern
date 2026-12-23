@@ -1,0 +1,427 @@
+# Tern catalog — two screens: talking to agents on a handheld.
+
+# What a spoken reply to a question may be. The whole of what is said is
+# matched against each entry of a list, without case or punctuation. Commas
+# (always ",") separate the entries; `|` separates ways to say one entry.
+[duo.hear.yes]
+en = "yes, yeah, yep, yup, sure, ok, okay, allow, allow it, allow once, approve, approve it, accept, go ahead, go for it, do it, yes please, sounds good, looks good"
+
+[duo.hear.always]
+en = "always, always allow, allow always, always allow it, allow for this session, for this session, yes always, yes to all, allow all"
+
+[duo.hear.no]
+en = "no, nope, nah, no thanks, deny, deny it, reject, reject it, don't, don't do it, do not, stop, cancel, skip, never mind"
+
+# Leaves a question unanswered, where a "no" would be an answer in words.
+[duo.hear.skip]
+en = "skip, skip it, skip this, skip this one, never mind, cancel"
+
+# Goes on to a form's next question, or sends its answers.
+[duo.hear.next]
+en = "next, next one, next question, go on, continue, done, that's all, that's it, submit, submit it, send, send it"
+
+# Picks every choice of a list, and the words between several of them.
+[duo.hear.all]
+en = "all, all of them, all of the above, everything, every one, each of them"
+
+[duo.hear.and]
+en = "and, plus, also, then"
+
+# Single words around a number that say nothing ("option two", "the second
+# one").
+[duo.hear.filler]
+en = "the, option, number, answer, choice, please, pick, choose, take, go, with, use"
+
+# Nine entries, in order, and so are the ordinals. Digits are understood in
+# every language.
+[duo.hear.numbers]
+en = "one, two, three, four, five, six, seven, eight, nine"
+
+[duo.hear.ordinals]
+en = "first|1st, second|2nd, third|3rd, fourth|4th, fifth|5th, sixth|6th, seventh|7th, eighth|8th, ninth|9th"
+
+[duo.ask.allow]
+en = "Allow {tool}?"
+
+[duo.ask.skip]
+en = "Skip"
+
+[duo.ask.deny_and_say]
+en = "Deny and say this"
+
+[duo.foot.take_back]
+en = "Take back"
+
+[duo.foot.cancel]
+en = "Cancel"
+
+[duo.foot.done]
+en = "Done"
+
+[duo.foot.say_again]
+en = "Hold to say it again"
+
+[duo.foot.say_more]
+en = "Hold to say more"
+
+[duo.foot.remove]
+en = "Remove"
+
+[duo.foot.discard]
+en = "Discard"
+
+[duo.foot.send]
+en = "Send"
+
+[duo.foot.everyone]
+en = "Hold to tell everyone"
+
+[duo.foot.new_agent]
+en = "New agent"
+
+[duo.foot.what_to_do]
+en = "Hold and say what to do"
+
+[duo.foot.about_this]
+en = "Hold to talk about this"
+
+[duo.foot.explain]
+en = "Explain"
+
+[duo.foot.commit]
+en = "Commit"
+
+[duo.foot.answer]
+en = "Hold to answer"
+
+# The agent waiting longest after this one.
+[duo.foot.next]
+en = "Next agent"
+
+[duo.foot.next_question]
+en = "Next"
+
+[duo.foot.submit]
+en = "Submit"
+
+# Shows a question again that was put off.
+[duo.foot.question]
+en = "Show the question"
+
+[duo.foot.close]
+en = "Close"
+
+[duo.foot.paste_link]
+en = "Paste the link"
+
+[duo.foot.catch_up]
+en = "Catch me up"
+
+[duo.foot.whats_next]
+en = "What needs me?"
+
+[duo.foot.run_tests]
+en = "Run the tests"
+
+[duo.foot.stop]
+en = "Stop"
+
+[duo.foot.commit_after]
+en = "Commit when done"
+
+[duo.foot.try_again]
+en = "Try again"
+
+[duo.foot.what_failed]
+en = "What went wrong?"
+
+[duo.foot.go_on]
+en = "Continue"
+
+# What the buttons above say to the agent.
+[duo.say.explain]
+en = "Explain this change."
+
+[duo.say.commit]
+en = "Commit your changes."
+
+[duo.say.catch_up]
+en = "Catch me up on what my agents did since I last looked."
+
+[duo.say.whats_next]
+en = "What needs me next?"
+
+[duo.say.run_tests]
+en = "Run the tests and fix what fails."
+
+[duo.say.commit_after]
+en = "Commit your changes once you're done."
+
+[duo.say.try_again]
+en = "Try again."
+
+[duo.say.what_failed]
+en = "Explain what went wrong and how you'd fix it."
+
+[duo.say.go_on]
+en = "Continue."
+
+[duo.to.agents]
+en = "{count, plural, one {# agent} other {# agents}}"
+
+[duo.to.new_agent]
+en = "a new agent in {folder}"
+
+[duo.note.stopped]
+en = "Stopped"
+
+[duo.note.nothing_heard]
+en = "Didn't catch that"
+
+[duo.note.needs_network]
+en = "The speech recognizer needs a network"
+
+[duo.note.unknown_language]
+en = "The speech recognizer hasn't downloaded your language"
+
+[duo.note.not_set_up]
+en = "Speech isn't set up yet"
+
+[duo.note.speech_failed]
+en = "The speech recognizer failed: {why}"
+
+[duo.note.queued]
+en = "It gets this once it's ready"
+
+[duo.note.busy]
+en = "Your last message is still on its way"
+
+[duo.note.gone]
+en = "This agent has exited"
+
+[duo.note.told]
+en = "{count, plural, one {Told # agent} other {Told # agents}}"
+
+[duo.note.answer_above]
+en = "Answer this one on the upper screen"
+
+# What was said answers a question that was answered elsewhere, or that the
+# agent replaced with another, by the time it would go out.
+[duo.note.question_gone]
+en = "That question is gone"
+
+[duo.note.no_link]
+en = "There's no pairing link in the clipboard"
+
+# What the agents are up to, beside Carly on the board: "1 needs you · 2 working".
+[duo.board.waiting]
+en = "{count, plural, one {# needs you} other {# need you}}"
+
+[duo.board.failed]
+en = "{count} failed"
+
+[duo.board.working]
+en = "{count} working"
+
+[duo.board.quiet]
+en = "Nothing needs you"
+
+[duo.strip.agents]
+en = "Agents"
+
+[duo.strip.board]
+en = "All agents"
+
+[duo.strip.changes]
+en = "Changes"
+
+[duo.pad.connect]
+en = "Connect a computer"
+
+[duo.pad.connect_detail]
+en = "Your agents run there. Send its pairing link to this device and open it, or copy it and paste it here."
+
+# The same, where Tern can sign in to Tailscale to find the computer.
+[duo.pad.connect_tailnet_detail]
+en = "Sign in to Tailscale to pick it, or send its pairing link to this device and paste it here."
+
+# The same once it has.
+[duo.pad.connect_pick_detail]
+en = "Pick it from your tailnet, or send its pairing link to this device and paste it here."
+
+# Step 2 on the upper screen, for a handheld without a camera to scan a code.
+[duo.pad.connect_step]
+en = "Choose Copy link there, and send the link to this device."
+
+[duo.pad.above]
+en = "Open on the upper screen"
+
+[duo.pad.above_detail]
+en = "Touch it there, or move with the directional pad: A chooses, B closes."
+
+[duo.pad.where]
+en = "Where it works"
+
+[duo.pad.hold]
+en = "Hold to talk"
+
+# Under "Reconnecting to spark".
+[duo.pad.waits]
+en = "What you say waits as a draft"
+
+[duo.note.away]
+en = "{name} doesn't answer"
+
+# An agent on the board whose computer was given up on.
+[duo.board.away]
+en = "Offline"
+
+[duo.pad.opening]
+en = "One moment"
+
+[duo.pad.listening]
+en = "Listening"
+
+[duo.pad.settling]
+en = "Got it"
+
+[duo.pad.leaving]
+en = "Sending to {to}"
+
+[duo.pad.locked]
+en = "Tap when you're done"
+
+[duo.pad.slide_up]
+en = "Slide up to lock"
+
+[duo.pad.slide_left]
+en = "Slide left to cancel"
+
+# A field that takes words, before any are said.
+[duo.pad.say_answer]
+en = "Hold and say your answer"
+
+[duo.pad.back]
+en = "The question before"
+
+[duo.pad.no_changes]
+en = "No changes yet"
+
+[duo.pad.no_changes_detail]
+en = "What this agent edits shows up here."
+
+[duo.pad.or]
+en = "Or did you mean"
+
+[duo.setup.no_recognizer]
+en = "Talking needs a speech recognizer"
+
+[duo.setup.no_recognizer_detail]
+en = "This device came without one. Speech Recognition & Synthesis by Google is free."
+
+[duo.setup.get_one]
+en = "Get it"
+
+[duo.setup.microphone]
+en = "Talk to your agents"
+
+[duo.setup.microphone_detail]
+en = "Tern listens only when you press talk."
+
+[duo.setup.allow]
+en = "Allow the microphone"
+
+[duo.setup.recognizer]
+en = "The recognizer can't use the microphone"
+
+[duo.setup.recognizer_detail]
+en = "Allow it under Permissions, then come back."
+
+[duo.setup.open_settings]
+en = "Open its settings"
+
+[duo.setup.unsupported]
+en = "No speech recognizer here"
+
+[duo.setup.unsupported_detail]
+en = "The buttons below still work."
+
+[duo.top.new_agent]
+en = "New agent in"
+
+[duo.top.to]
+en = "To {to}"
+
+# What the upper screen says by the code to sign in at; the lower one says the
+# other way ("Or sign in on this device.").
+[duo.tailnet.scan]
+en = "Scan the code with your phone. This device then joins your tailnet."
+
+[duo.tailnet.scan_confirm]
+en = "Tailscale asks before it lets you in to {name}. Scan the code with your phone."
+
+[duo.tailnet.or_sign_in]
+en = "Or sign in on this device."
+
+[duo.tailnet.or_confirm]
+en = "Or confirm on this device."
+
+[duo.tailnet.on_its_own]
+en = "Tern goes on by itself once you are in."
+
+[duo.tailnet.sets_up]
+en = "Tern sets itself up there if it has to."
+
+# The welcome page's two steps and its note on the upper screen, where Tern
+# can sign in to Tailscale.
+[duo.hello.sign_in]
+en = "Sign in to Tailscale, on your phone or here."
+
+# The first step once it is done.
+[duo.hello.signed_in]
+en = "You are signed in to Tailscale."
+
+[duo.hello.pick]
+en = "Pick your computer. Tern installs itself if needed."
+
+[duo.hello.other]
+en = "No Tailscale? Choose Connect from mobile… on your computer, copy its link and paste it here."
+
+[duo.tailnet.online]
+en = "Online"
+
+[duo.tailnet.offline]
+en = "Offline"
+
+[duo.top.files]
+en = "{count, plural, one {# file} other {# files}}"
+
+[duo.prefs.title]
+en = "Two screens"
+
+[duo.prefs.both_screens]
+en = "Use both screens"
+
+[duo.prefs.both_screens_detail]
+en = "Agents' work on the upper screen, talking to them on the lower one"
+
+[duo.prefs.talk_sends]
+en = "Send when you let go of talk"
+
+[duo.prefs.talk_sends_detail]
+en = "A second later, so you can take it back; off, it waits for Send"
+
+[duo.prefs.add]
+en = "Add a computer"
+
+[duo.prefs.computers]
+en = "Computers"
+
+[duo.prefs.computers_detail]
+en = "Where your agents run, and adding another"
+
+[duo.prefs.all]
+en = "All settings"
+
+[duo.prefs.all_detail]
+en = "Theme, text size, notifications and the rest"

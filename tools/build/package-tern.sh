@@ -33,7 +33,10 @@
 #            alpine container (Docker required)
 #   Android  tools/android/build.sh with the NDK's clang, against the
 #            Android SDK packages (pinned below) that the pinned command-line
-#            tools' sdkmanager installs; a JDK 17 or newer runs them
+#            tools' sdkmanager installs; a JDK 17 or newer runs them. Go
+#            (on PATH, the runner image's pinned one: tools/ci/namespace/
+#            Dockerfile) builds the tailnet library the APK carries
+#            (tools/tailnet/build.sh)
 # Pinned downloads (SDK, cargo-xwin, rcodesign, ConPTY, Android command-line
 # tools) are SHA-256 checked; the tools are kept under target/cross. The host
 # provides curl, git, zip, unzip, clang, lld and llvm (ld64.lld, lld-link,

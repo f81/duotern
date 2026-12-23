@@ -1,0 +1,20 @@
+# How the two screens work, on the pad beside the board; every other setting
+# opens above, where the controller moves through it.
+speech access ready
+duo on
+size 833 468 2.30625
+ready
+surface-play "goldens/fixtures/park-docs.jsonl"
+target lower
+size 640 480 2
+target main
+duo scene settings
+wait 600
+shot duo-settings-upper
+target lower
+shot duo-settings
+click ".dl-part:nth-child(4) .dl-row"
+wait 600
+shot duo-settings-above
+target main
+shot duo-settings-above-upper

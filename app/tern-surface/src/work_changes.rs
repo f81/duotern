@@ -222,7 +222,7 @@ fn tree_order(mut a: &str, mut b: &str) -> Ordering {
 
 /// A tool boundary, including the dialect's role-named tool cards. Other
 /// fold members (thoughts, receipts, chat) cannot supply a patch.
-fn tool(node: &Node) -> Option<&str> {
+pub fn tool(node: &Node) -> Option<&str> {
 	match node.kind() {
 		Kind::Tool => Some(
 			Props(node.props())

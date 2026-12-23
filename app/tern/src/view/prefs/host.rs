@@ -5,9 +5,11 @@
 //!   failed, Verify on a host whose key waits; a tap pushes its page, a long
 //!   press opens Disconnect / Forget…), saved hosts not connected with Connect,
 //!   the hosts your hosts' machines saved and share (From your hosts, with
-//!   Connect), the Connection notices switch, the hosts in `~/.ssh/config` not
-//!   set up with Set up, and a thumb-zone bar: Scan code and the white Add host
-//!   pill (the phone's Add host sheet, [`crate::view::hosts`]).
+//!   Connect), the Tailscale section (a row a tailnet signed in to with Sign
+//!   out, then Sign in to Tailscale; where the build has the library), the
+//!   Connection notices switch, the hosts in `~/.ssh/config` not set up with
+//!   Set up, and a thumb-zone bar: Scan code and the white Add host pill (the
+//!   phone's Add host sheet, [`crate::view::hosts`]).
 //! - **A host's page** (`app.prefs.host`, the kit's subpage): its connection in
 //!   a status card (the whole error, selectable, with Copy error), a
 //!   reconnecting link's countdown to its next try, Retry now (both at the
@@ -24,6 +26,8 @@
 use std::rc::Rc;
 
 use stencil_kit::{MenuItem, prefs::section};
+#[cfg(native)]
+use stencil_tailnet::State;
 use stencil_ui::{Document, Event, EventKind, NodeId, PointerButton, Tag, TimerId, ui};
 use tern_icons::Icon;
 use web_time::Instant;
@@ -172,6 +176,7 @@ fn list(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel) {
 	#[cfg(native)]
 	{
 		shared(doc, prefs, model);
+		tailscale(doc, prefs, model);
 		let rows = section(doc, prefs, &stencil_i18n::tr!("prefs.host.notices"));
 		let on = model.settings.host_notices;
 		Row::new(stencil_i18n::tr!("prefs.host.connection_notices"))
@@ -443,6 +448,88 @@ fn shared(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel) {
 			</div>
 		);
 	}
+}
+
+/// The Tailscale section, where the build has the library: one row a tailnet
+/// signed in to (its login, then its name and how many computers it lists, or
+/// what it needs) with Sign out, or Sign in once its login ran out; then Add
+/// a computer while one is up, and Sign in to Tailscale, or to another
+/// tailnet. What opens the flow closes Settings first, so it shows on
+/// whichever screen the device draws it on.
+#[cfg(native)]
+fn tailscale(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel) {
+	let Some(tailnets) = &model.tailnets else {
+		return;
+	};
+	let rows = section(doc, prefs, &stencil_i18n::tr!("tailnet.name"));
+	for row in tailnets {
+		let id = row.id;
+		let renew = row.state == State::SignIn;
+		let act = if renew {
+			stencil_i18n::tr!("prefs.hosts.tailscale_sign_in")
+		} else {
+			stencil_i18n::tr!("tailnet.sign_out")
+		};
+		let hr = doc.create(Tag::Div);
+		doc.append(rows, hr);
+		ui!(patch doc, hr =>
+			<div class="pf-row tn-hr">
+				<span class={format!("tn-hdot {}", row.dot)} aria-hidden="true"/>
+				<div class="tn-hr-who">
+					<div class="tn-hr-t"><span class="tn-hr-nm">{row.title.clone()}</span></div>
+					<div class="tn-hr-s">{row.line.clone()}</div>
+				</div>
+				<button class="tn-hr-act tp-press tp-btn" on:click={move |doc: &mut Document, _| {
+					crate::view::defer(doc, move |app| {
+						touch::haptic(app, Haptic::Light);
+						if renew {
+							super::close(app);
+							crate::view::tailnet::open_at(app, id);
+						} else {
+							crate::view::tailnet::sheet::sign_out(app, id);
+							super::refresh(app);
+						}
+					});
+				}}>{act}</button>
+			</div>
+		);
+	}
+	if tailnets.iter().any(|row| row.state == State::Running) {
+		let add = doc.create(Tag::Div);
+		doc.append(rows, add);
+		ui!(patch doc, add =>
+			<div class="pf-row tn-hr ssh">
+				<i:laptop/>
+				<span class="tn-hr-nm">{stencil_i18n::tr!("prefs.hosts.tailscale_add")}</span>
+				<button class="tn-hr-act tp-press tp-btn" on:click={|doc: &mut Document, _| {
+					crate::view::defer(doc, |app| {
+						touch::haptic(app, Haptic::Light);
+						super::close(app);
+						crate::view::tailnet::open(app);
+					});
+				}}>{stencil_i18n::tr!("prefs.hosts.tailscale_choose")}</button>
+			</div>
+		);
+	}
+	let label = if tailnets.is_empty() {
+		stencil_i18n::tr!("tailnet.sign_in")
+	} else {
+		stencil_i18n::tr!("tailnet.another")
+	};
+	let sign_in = doc.create(Tag::Div);
+	doc.append(rows, sign_in);
+	ui!(patch doc, sign_in =>
+		<div class="pf-row tn-hr ssh">
+			<i:globe/>
+			<span class="tn-hr-nm">{label}</span>
+			<button class="tn-hr-act tp-press tp-btn" on:click={|doc: &mut Document, _| {
+				crate::view::defer(doc, |app| super::close(app));
+				crate::view::defer(doc, |app| {
+					crate::view::tailnet::press(app, crate::view::tailnet::Does::SignIn, None);
+				});
+			}}>{stencil_i18n::tr!("prefs.hosts.tailscale_sign_in")}</button>
+		</div>
+	);
 }
 
 /// The thumb-zone bar after the page's sections (`first` is one's rows),

@@ -30,6 +30,7 @@ system = [
 	"stencil-platform/global-input",
 	"stencil-platform/notifications",
 	"stencil-platform/sound",
+	"stencil-platform/speech",
 ]
 
 [dependencies]

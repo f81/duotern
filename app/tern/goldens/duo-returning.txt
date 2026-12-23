@@ -1,0 +1,22 @@
+# Opening Tern on two screens while the computer it showed last comes back: the
+# upper screen names it, the lower one keeps the way to another. Then it does not
+# answer, and the lower one offers to try again or to add another.
+speech access ready
+duo on
+phone no-host
+size 833 468 2.30625
+target lower
+size 640 480 2
+target main
+phone returning can@devbox
+remote identity devbox can@github tailscale iphone can
+wait 700
+shot duo-returning-upper
+target lower
+shot duo-returning
+target main
+remote state devbox failed The host did not answer: no answer within 10 s over UDP to 192.0.2.10:8376 nor through the relay https://relay.example/ to endpoint 0130447c194fa76cee1b95e0b3bf609aac752f4fb6fa2363dba76f69eff4a740fa. A host running a Tern older than 0.9.9 must be updated there (`tern remote update` on the host) or set up again from this machine
+wait 600
+shot duo-returning-failed-upper
+target lower
+shot duo-returning-failed

@@ -15,3 +15,9 @@ shot phone-attention-cold
 remote state devbox failed The host did not answer: no reply on UDP 8376 within 10s
 wait 600
 shot phone-attention-cold-failed
+# On a tablet the same page has its buttons under the facts.
+phone off
+phone
+size 1180 820 2
+wait 600
+shot phone-attention-cold-tablet

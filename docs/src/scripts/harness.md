@@ -265,6 +265,14 @@ in Tern's app state.
 | `push-token fail <reason>` | Refuses the app's push registration with a reason. |
 | `live-activity-token [ID] <TOKEN>\|none` | Gives the app the push token of its live activity `ID` (without `ID`: the token that starts one by push); `none` takes it away. |
 | `live-activity-answer <ID> <ASK> <ANSWER>` | Presses a button on live activity `ID`: the answer (`allow-once`, `allow-session`, `deny`) to question `ASK`. |
+| `speech access ready\|unsupported\|missing\|microphone\|recognizer` | Says what the device can do to turn speech into text, or what it lacks. |
+| `speech listening` | Opens the microphone the app asked for. |
+| `speech level <N>` | Reports how loud it is, 0 to 100. |
+| `speech partial <text>` | Reports the words heard so far. |
+| `speech settled <text> [alternative...]` | Settles them, with what else they may have been. |
+| `speech end [network\|language\|access\|reason]` | Ends listening, with why when it failed. |
+| `gamepad <button> [down\|up\|repeat]` | Presses a controller's button (`a`, `b`, `x`, `y`, `l1`, `r1`, `l2`, `r2`, `l3`, `r3`, `select`, `start`, `up`, `down`, `left`, `right`); without the last word, presses it and lets go. |
+| `gamepad left-stick\|right-stick <X> <Y>` | Moves a stick, -1 to 1, Y down. |
 | `share-finish [service\|cancel]` | Completes or cancels a shown share UI. |
 
 `dialog`, `haptic-reply` and `share-finish` are headless-only. A live window
@@ -277,6 +285,8 @@ token or a button press to an app it launched for it too. `system` lists the
 activities the app showed and has not ended under `liveActivities.shown`,
 each with its state, and whether the system has them under
 `liveActivities.available` (always true headless).
+`speech` other than `access` fails while the app does not listen, and
+`gamepad` when the app leaves the controller to the system.
 Without `ID`, dialog and haptic replies answer the oldest pending request.
 Get IDs and pending requests from `system`. Dialog button indices start at
 zero. An absent request, wrong answer kind, unavailable button or too many

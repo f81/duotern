@@ -85,7 +85,8 @@ mod update;
 
 /// Tailscale `whois` lookups in progress at once (each on a blocking
 /// thread, for at most
-/// [`tailscale::TIMEOUT`](stencil_net::tailscale::TIMEOUT)); beyond them
+/// [`tailscale::TIMEOUT`](stencil_net::tailscale::TIMEOUT), and a user's own
+/// service looking up the login of its own node besides); beyond them
 /// clients fall back to SSH keys.
 const MAX_WHOIS: usize = 4;
 /// How long the service gives its relay link to come up before it says
@@ -98,11 +99,16 @@ const IDLE: Duration = Duration::from_secs(30);
 enum Mode {
 	/// `--user` (on Windows, always): only the invoking user, no login
 	/// switching; refused at startup while they turned sharing off
-	/// ([`crate::settings::Settings::share_sessions`]).
+	/// ([`crate::settings::Settings::share_sessions`]). Without `--access`
+	/// its policy is the built-in one ([`Policy::own_keys`]), and while the
+	/// user lets their Tailscale devices in
+	/// ([`crate::settings::Settings::tailscale_devices`], read at each
+	/// login) it also admits those of their own tailnet login
+	/// ([`Policy::own_devices`], [`auth::authenticate`]).
 	User {
 		/// The user.
 		account:    Account,
-		/// Who may act as them.
+		/// Who may act as them (the built-in policy, or `--access`'s).
 		policy:     Policy,
 		/// Their `authorized_keys`.
 		authorized: PathBuf,
@@ -700,7 +706,9 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 			Origin::File(path) | Origin::Missing(path) => {
 				format!("add an [[allow]] rule to {}", path.display())
 			},
-			Origin::OwnKeys | Origin::Inline => String::from("add an [[allow]] rule"),
+			Origin::OwnKeys | Origin::OwnDevices(_) | Origin::Inline => {
+				String::from("add an [[allow]] rule")
+			},
 		};
 		tracing::warn!(policy = %policy.describe(), "every login will be refused: {fix}");
 	}

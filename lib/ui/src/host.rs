@@ -373,10 +373,11 @@ impl Document {
 	/// finger's tap on it would ([`HostRequest::Tapped`]).
 	///
 	/// For a gesture that asks to type without tapping a field: a long press
-	/// that opens a composer and focuses it. Hosts without a software keyboard
-	/// drop the request.
+	/// that opens a composer and focuses it. A field that was only just made
+	/// has no caret to type at before it is laid out: the request waits for
+	/// that, until the next press. Hosts without a software keyboard drop it.
 	pub const fn raise_keyboard(&mut self) {
-		self.input.tapped = Some(PointerType::Touch);
+		self.input.raising = true;
 	}
 
 	/// Puts `text` on the clipboard: the host takes it after this turn,

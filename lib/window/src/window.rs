@@ -255,7 +255,7 @@ pub struct DocWindow<D: Doc> {
 	pub(crate) emulated:    crate::Emulation,
 	/// The windows the extensions opened beside this one
 	/// ([`Driver::open`](crate::Driver::open)), by name: they close with it.
-	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	#[cfg(any(target_os = "macos", target_os = "linux", windows, target_os = "android"))]
 	pub(crate) opened:      Vec<(&'static str, stencil_platform::Window)>,
 	/// Host state last pushed.
 	synced:                 HostSync,
@@ -437,8 +437,9 @@ impl Drop for Told {
 /// The extensions are from [`App::extensions`](crate::App::extensions); it is
 /// named `name` for the control protocol's `target`, on the GPU device of the
 /// process's windows; call from a [`Doc`] hook that has the [`Host`] (macOS,
-/// Linux, Windows).
-#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+/// Linux, Windows, and Android, whose one other window fills the device's
+/// other screen).
+#[cfg(any(target_os = "macos", target_os = "linux", windows, target_os = "android"))]
 pub fn open<D: Doc>(
 	host: &mut Host,
 	doc: D,
@@ -454,7 +455,7 @@ pub fn open<D: Doc>(
 /// [`open`] for another window of the app itself (a New Window command): its
 /// world commands and `state` run on it, as on the main window, when its
 /// document hands it a control line ([`Doc::control`]).
-#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows, target_os = "android"))]
 pub fn open_app<A: crate::App>(
 	host: &mut Host,
 	app: A,
@@ -484,7 +485,7 @@ pub fn shown(options: &WindowOptions) -> WindowOptions {
 }
 
 /// The GPU device of the process's windows, for another one.
-#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows, target_os = "android"))]
 fn shared_gpu() -> Rc<Gpu> {
 	GPU.with_borrow(std::rc::Weak::upgrade)
 		.expect("a window exists")
@@ -891,7 +892,7 @@ impl<D: Doc> DocWindow<D> {
 	/// ([`App::extensions`](crate::App::extensions)): another window
 	/// ([`open`]) or the web build's canvas (`web::mount`). An app's main
 	/// window boots through its `App` only.
-	#[cfg(any(target_os = "macos", target_os = "linux", windows, wasm))]
+	#[cfg(not(target_os = "ios"))]
 	pub(crate) fn new(
 		gpu: Rc<Gpu>,
 		doc: Box<D>,
@@ -983,7 +984,7 @@ impl<D: Doc> DocWindow<D> {
 			applied: None,
 			#[cfg(native)]
 			emulated: crate::Emulation::default(),
-			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+			#[cfg(any(target_os = "macos", target_os = "linux", windows, target_os = "android"))]
 			opened: Vec::new(),
 			synced: HostSync::default(),
 			extensions,
@@ -1076,10 +1077,11 @@ impl<D: Doc> DocWindow<D> {
 	/// many windows opening at once): it closes, dropping its app, and does
 	/// nothing more meanwhile; the app runs on in its other windows, which
 	/// are told ([`GpuPolicy::refused`](crate::GpuPolicy::refused)). A window
-	/// that can't close (iOS, Android, the web) stays, drawing nothing.
+	/// that can't close (iOS, Android's activity, the web) stays, drawing
+	/// nothing.
 	#[cfg_attr(
-		not(any(target_os = "macos", target_os = "linux", windows)),
-		expect(clippy::needless_pass_by_ref_mut, reason = "only a desktop window closes")
+		any(target_os = "ios", wasm),
+		expect(clippy::needless_pass_by_ref_mut, reason = "its window never closes")
 	)]
 	fn refuse(&mut self, host: &mut Host, error: &stencil_ui::gfx::Error) {
 		tracing::error!(
@@ -1104,9 +1106,9 @@ impl<D: Doc> DocWindow<D> {
 		for wake in wakes {
 			wake.wake();
 		}
-		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+		#[cfg(not(any(target_os = "ios", wasm)))]
 		host.close();
-		#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+		#[cfg(any(target_os = "ios", wasm))]
 		let _ = host;
 	}
 

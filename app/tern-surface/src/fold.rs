@@ -176,6 +176,7 @@ use crate::{
 	thoughts,
 	view::{self, Cx, State},
 	work_changes::{self, Changes},
+	work_review::Request,
 };
 
 /// Steps a run shows above its last before the head holds the rest.
@@ -2017,7 +2018,7 @@ fn build_dom(cx: &mut Cx<'_>, key: &str) -> HeadDom {
 				return;
 			}
 			st.chrome.hover.dismiss(counter, ui.now);
-			st.chrome.review_request = Some(key.clone());
+			st.chrome.review_request = Some(Request::Fold(key.clone()));
 			st.dirty = true;
 			let now = ui.now;
 			ui.wake_at(now);
@@ -2027,10 +2028,16 @@ fn build_dom(cx: &mut Cx<'_>, key: &str) -> HeadDom {
 	HeadDom { el, counter, label, stat, spot, more, shots, drawn_header: None, painted_all: None }
 }
 
-/// Freezes the requested run's changes when its review opens.
+/// Freezes the requested run's changes when its review opens; a whole chat's
+/// were frozen when it was asked for.
 pub(crate) fn review(cx: &mut Cx<'_>) -> bool {
-	let Some(key) = cx.st.chrome.review_request.take() else {
-		return false;
+	let key = match cx.st.chrome.review_request.take() {
+		Some(Request::Fold(key)) => key,
+		Some(Request::Chat(changes)) => {
+			crate::work_review::fill(cx, changes);
+			return true;
+		},
+		None => return false,
 	};
 	let Some(head) = cx.st.transcript.folds.get(&key) else {
 		return false;

@@ -1377,6 +1377,36 @@
 				margin-top: 10px;
 			}
 		}
+		/* where the page names the way in itself: the note under its steps */
+		.hl-steps li[hidden] {
+			display: none;
+		}
+		.hl-alt {
+			margin: 4px 0 0;
+			font-size: 14px;
+			line-height: 20px;
+			color: var(--t3);
+			text-wrap: balance;
+			&[hidden] {
+				display: none;
+			}
+		}
+	}
+}
+/* Two screens: the lower one has the buttons, so the page keeps to its words,
+   centered with air around it. */
+@scope (html.tn-duo) {
+	.tn-hello:not([hidden]) {
+		padding: 32px 48px;
+		.hl-card {
+			max-width: 440px;
+		}
+		.hl-ring {
+			margin-bottom: 20px;
+		}
+		.hl-acts {
+			display: none;
+		}
 	}
 }
 @keyframes phHello {

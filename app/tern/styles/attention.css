@@ -1,11 +1,11 @@
 /* The phone's attention (html.tn-phone): a lost connection (link.rs), the
-   reconnecting welcome, and an agent finishing in sight (attention.rs).
-   Springs are (duration, bounce): smooth (.5, 0), snappy (.5, .15); exits
-   take about half the entrance. */
+   reconnecting welcome (at any width), and an agent finishing in sight
+   (attention.rs). Springs are (duration, bounce): smooth (.5, 0), snappy
+   (.5, .15); exits take about half the entrance. */
 
 @layer defaults;
 
-@scope (html.tn-phone) {
+@scope (html.tn-phone, .tn-hello) {
 	:scope {
 		/* ---------- the solid primary and its flat secondary twin */
 		.lk-p,
@@ -50,7 +50,10 @@
 		.busy .lk-busy {
 			display: block;
 		}
-
+	}
+}
+@scope (html.tn-phone) {
+	:scope {
 		/* ---------- a lost link: the pane dims and keeps its rows */
 		#panel .tn-pane {
 			transition: opacity 0.3s var(--ease);
@@ -400,11 +403,13 @@
 				animation: atGlint 0.6s var(--ease) forwards;
 			}
 		}
-
-		/* ---------- reconnecting at launch (link.rs mount_cold): the host's mark
-	   in its ring, what Tern does, the facts, then the thumb pills */
+	}
+}
+/* ---------- reconnecting at launch (link.rs mount_cold), on the welcome at any
+   width: the host's mark in its ring, what Tern does, the facts, the buttons */
+@scope (.tn-hello) {
+	:scope {
 		.lk-cold {
-			padding-bottom: 72px;
 			.lk-cold-ring {
 				position: relative;
 				display: grid;
@@ -485,16 +490,63 @@
 			}
 		}
 		.lk-cold-acts {
+			align-self: stretch;
+			display: flex;
+			gap: 10px;
+			margin-top: 6px;
+			> * {
+				flex: 1;
+			}
+		}
+	}
+}
+/* on a phone the buttons are pills in thumb reach */
+@scope (html.tn-phone) {
+	:scope {
+		.lk-cold {
+			padding-bottom: 72px;
+		}
+		.lk-cold-acts {
 			position: absolute;
 			left: 16px;
 			right: 16px;
 			bottom: calc(var(--tn-home) + 12px);
-			display: flex;
-			gap: 10px;
+			margin: 0;
 			> * {
-				flex: 1;
 				height: 48px;
 				border-radius: 24px;
+			}
+		}
+	}
+}
+/* on two screens the lower one has them, and the page fits a low one: the whole
+   error is on the host's page */
+@scope (html.tn-duo) {
+	:scope {
+		.tn-hello .lk-cold {
+			max-width: 560px;
+			.lk-cold-ring {
+				width: 80px;
+				height: 80px;
+				margin-bottom: 12px;
+				border-radius: 24px;
+				&::after {
+					border-radius: 32px;
+				}
+			}
+			.lk-cold-mark {
+				width: 56px;
+				height: 56px;
+				border-radius: 16px;
+				font-size: 24px;
+			}
+			.bad {
+				display: -webkit-box;
+				-webkit-box-orient: vertical;
+				-webkit-line-clamp: 4;
+			}
+			.lk-cold-acts {
+				display: none;
 			}
 		}
 	}

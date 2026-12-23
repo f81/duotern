@@ -7,6 +7,11 @@
 //! sticks to the top. A jump makes its target current at once and keeps it so
 //! while the sections around it settle, until the user scrolls
 //! ([`Follow`]).
+//!
+//! Without a header bar to carry its layout and change controls the pane
+//! only scrolls: its files have no reviewed marks and its layout stays
+//! unified. A caller then places the view by a file's share of lines
+//! ([`PatchPane::seek`]) and reads it the same way ([`PatchPane::in_view`]).
 
 use stencil_i18n::tr;
 use stencil_ui::{Document, Key, NodeId, ScrollBehavior, Tag};
@@ -15,6 +20,7 @@ use tern_icons::Icon;
 use super::{control, el};
 use crate::{
 	kinds::{chips, diff::RecordedDiff},
+	review::{InView, TEXT_LINES},
 	view::Cx,
 	work_changes::{ChangedFile, Changes},
 };
@@ -41,6 +47,21 @@ enum Follow {
 	Held,
 }
 
+/// A place in a file named by how far through its lines it is.
+#[derive(Clone, Copy)]
+struct Aim {
+	file: usize,
+	/// 0..=1.
+	at:   f32,
+}
+
+/// The layout and change controls a header bar carries for the diff.
+struct Controls {
+	layout:   [NodeId; 2],
+	nav:      [NodeId; 2],
+	position: NodeId,
+}
+
 /// What a click in the diff asks of the review.
 pub(super) enum Act {
 	/// Toggle file `.0`'s reviewed mark.
@@ -55,7 +76,8 @@ struct Part {
 	root:   NodeId,
 	head:   NodeId,
 	fold:   NodeId,
-	mark:   NodeId,
+	/// The reviewed mark, when the review keeps them.
+	mark:   Option<NodeId>,
 	body:   NodeId,
 	/// The file's recorded changes.
 	hunks:  usize,
@@ -67,7 +89,13 @@ struct Part {
 }
 
 impl Part {
-	fn new(ui: &mut Document, parent: NodeId, file: &ChangedFile, before: usize) -> Self {
+	fn new(
+		ui: &mut Document,
+		parent: NodeId,
+		file: &ChangedFile,
+		before: usize,
+		marked: bool,
+	) -> Self {
 		let root = el(ui, parent, Tag::Div, "sf-wr-part");
 		ui.set_attr(root, "role", "region");
 		ui.set_attr(root, "aria-label", file.path.clone());
@@ -94,12 +122,15 @@ impl Part {
 			let span = el(ui, stat, Tag::Span, class);
 			ui.append_text(span, &text);
 		}
-		let mark = el(ui, head, Tag::Button, "gr-rv");
-		ui.set_attr(mark, "aria-label", tr!("work_inspector.reviewed"));
-		ui.set_attr(mark, "title", tr!("work_inspector.reviewed_v"));
-		ui.set_attr(mark, "aria-pressed", "false");
-		ui.set_attr(mark, "tabindex", "-1");
-		chips::append_icon(ui, mark, Icon::Check);
+		let mark = marked.then(|| {
+			let mark = el(ui, head, Tag::Button, "gr-rv");
+			ui.set_attr(mark, "aria-label", tr!("work_inspector.reviewed"));
+			ui.set_attr(mark, "title", tr!("work_inspector.reviewed_v"));
+			ui.set_attr(mark, "aria-pressed", "false");
+			ui.set_attr(mark, "tabindex", "-1");
+			chips::append_icon(ui, mark, Icon::Check);
+			mark
+		});
 		let body = el(ui, root, Tag::Div, "sf-wr-pb");
 		let recorded = || file.hunks.iter().filter(|h| !h.lines.is_empty());
 		let hunks = recorded().count();
@@ -124,14 +155,16 @@ impl Part {
 pub(super) struct PatchPane {
 	pub(super) viewport: NodeId,
 	surface:             NodeId,
-	layout:              [NodeId; 2],
-	nav:                 [NodeId; 2],
-	position:            NodeId,
+	controls:            Option<Controls>,
 	parts:               Vec<Part>,
 	/// The recorded changes of every file.
 	total:               usize,
 	current:             Spot,
 	follow:              Follow,
+	/// Where a seek put the view, while a jump to it lands or holds
+	/// ([`Follow`]): the rows around it settle to their heights, which move
+	/// it.
+	aim:                 Option<Aim>,
 	/// The scroll offset the last fit left.
 	fitted:              f32,
 	split:               bool,
@@ -154,21 +187,36 @@ fn available(ui: &mut Document, node: NodeId, on: bool) {
 }
 
 impl PatchPane {
-	/// Mounts the sections of `changes` into `parent` and their layout and
-	/// change controls into the review's header `bar`.
-	pub(super) fn new(ui: &mut Document, bar: NodeId, parent: NodeId, changes: &Changes) -> Self {
-		let layouts = el(ui, bar, Tag::Div, "kd-grp");
-		ui.add_class(layouts, "sf-wr-layout");
-		let layout = [
-			button(ui, layouts, "kd-lay-u", Icon::Unified, &tr!("work_review_patch.unified")),
-			button(ui, layouts, "kd-lay-s", Icon::Split, &tr!("work_review_patch.split")),
-		];
-		let jumps = el(ui, bar, Tag::Div, "kd-grp");
-		let prev =
-			button(ui, jumps, "sf-wr-prev", Icon::ChevUp, &tr!("work_review_patch.previous_change"));
-		let position = el(ui, jumps, Tag::Span, "kd-hn");
-		ui.set_attr(position, "title", tr!("work_review_patch.current_change"));
-		let next = button(ui, jumps, "sf-wr-next", Icon::Chev, &tr!("work_review_patch.next_change"));
+	/// Mounts the sections of `changes` into `parent` and, given the review's
+	/// header `bar`, their layout and change controls into it; without one the
+	/// files keep no reviewed marks.
+	pub(super) fn new(
+		ui: &mut Document,
+		bar: Option<NodeId>,
+		parent: NodeId,
+		changes: &Changes,
+	) -> Self {
+		let controls = bar.map(|bar| {
+			let layouts = el(ui, bar, Tag::Div, "kd-grp");
+			ui.add_class(layouts, "sf-wr-layout");
+			let layout = [
+				button(ui, layouts, "kd-lay-u", Icon::Unified, &tr!("work_review_patch.unified")),
+				button(ui, layouts, "kd-lay-s", Icon::Split, &tr!("work_review_patch.split")),
+			];
+			let jumps = el(ui, bar, Tag::Div, "kd-grp");
+			let prev = button(
+				ui,
+				jumps,
+				"sf-wr-prev",
+				Icon::ChevUp,
+				&tr!("work_review_patch.previous_change"),
+			);
+			let position = el(ui, jumps, Tag::Span, "kd-hn");
+			ui.set_attr(position, "title", tr!("work_review_patch.current_change"));
+			let next =
+				button(ui, jumps, "sf-wr-next", Icon::Chev, &tr!("work_review_patch.next_change"));
+			Controls { layout, nav: [prev, next], position }
+		});
 
 		let surface = el(ui, parent, Tag::Div, "sf-wr-surface");
 		let viewport = el(ui, surface, Tag::Div, "sf-wr-viewport");
@@ -180,7 +228,7 @@ impl PatchPane {
 			.files
 			.iter()
 			.map(|file| {
-				let part = Part::new(ui, viewport, file, total);
+				let part = Part::new(ui, viewport, file, total, bar.is_some());
 				total += part.hunks;
 				part
 			})
@@ -194,18 +242,19 @@ impl PatchPane {
 		let pane = Self {
 			viewport,
 			surface,
-			layout,
-			nav: [prev, next],
-			position,
+			controls,
 			parts,
 			total,
 			current: Spot { file: 0, hunk: 0 },
 			follow: Follow::Scroll,
+			aim: None,
 			fitted: 0.0,
 			split: false,
 		};
-		for b in pane.layout {
-			available(ui, b, total > 0);
+		if let Some(controls) = &pane.controls {
+			for b in controls.layout {
+				available(ui, b, total > 0);
+			}
 		}
 		pane.show_layout(ui);
 		pane.show_position(ui);
@@ -232,7 +281,10 @@ impl PatchPane {
 
 	fn show_layout(&self, ui: &mut Document) {
 		ui.toggle_class(self.surface, "sf-wr-split", self.split);
-		for (i, b) in self.layout.into_iter().enumerate() {
+		let Some(controls) = &self.controls else {
+			return;
+		};
+		for (i, b) in controls.layout.into_iter().enumerate() {
 			let on = (i == 1) == self.split;
 			ui.toggle_class(b, "on", on);
 			ui.set_attr(b, "aria-pressed", if on { "true" } else { "false" });
@@ -240,12 +292,15 @@ impl PatchPane {
 	}
 
 	fn show_position(&self, ui: &mut Document) {
+		let Some(controls) = &self.controls else {
+			return;
+		};
 		let at = self
 			.parts
 			.get(self.current.file)
 			.map_or(0, |p| p.before + (self.current.hunk + 1).min(p.hunks));
-		ui.set_text(self.position, &format!("{at}/{}", self.total));
-		for (b, delta) in self.nav.into_iter().zip([-1, 1]) {
+		ui.set_text(controls.position, &format!("{at}/{}", self.total));
+		for (b, delta) in controls.nav.into_iter().zip([-1, 1]) {
 			available(ui, b, self.beside(delta).is_some());
 		}
 	}
@@ -290,6 +345,7 @@ impl PatchPane {
 
 	fn go(&mut self, ui: &mut Document, spot: Spot) {
 		self.set_current(ui, spot);
+		self.aim = None;
 		self.follow = Follow::Due;
 	}
 
@@ -331,9 +387,10 @@ impl PatchPane {
 
 	/// Shows whether file `file` is reviewed; reviewed, it folds away.
 	pub(super) fn mark(&mut self, ui: &mut Document, file: usize, reviewed: bool) {
-		let mark = self.parts[file].mark;
-		ui.toggle_class(mark, "on", reviewed);
-		ui.set_attr(mark, "aria-pressed", if reviewed { "true" } else { "false" });
+		if let Some(mark) = self.parts[file].mark {
+			ui.toggle_class(mark, "on", reviewed);
+			ui.set_attr(mark, "aria-pressed", if reviewed { "true" } else { "false" });
+		}
 		self.fold(ui, file, reviewed);
 	}
 
@@ -359,6 +416,100 @@ impl PatchPane {
 				.map_or(0.0, |diff| diff.hunk_top(ui, spot.hunk))
 	}
 
+	/// The scroll offset a due or held jump lands at: where its seek aimed,
+	/// else the current spot's.
+	fn landing(&self, ui: &Document) -> f32 {
+		self
+			.aim
+			.map_or_else(|| self.top(ui, self.current), |aim| self.aimed(ui, aim))
+	}
+
+	/// The scroll offset that puts the line `aim` names right under its file's
+	/// header: by the rows once they are laid out, else by the section's
+	/// height, which they settle.
+	fn aimed(&self, ui: &Document, aim: Aim) -> f32 {
+		let part = &self.parts[aim.file];
+		let header = ui.box_size(part.head).h;
+		let rows = part.diff.as_ref().filter(|d| d.indexed() && !part.folded);
+		let at = rows.map_or_else(
+			|| ui.offset_in(part.body, self.viewport).y + aim.at * ui.box_size(part.body).h,
+			|diff| ui.offset_in(diff.body(), self.viewport).y + diff.offset(ui, aim.at),
+		);
+		at - header
+	}
+
+	/// Scrolls so the line `at` (0..=1) of the way through file `file` sits
+	/// under its header, at once. A file whose rows are not built yet is only
+	/// placed by its height, and lands exactly with the next [`Self::fit`],
+	/// which builds them; the place then holds until the user scrolls.
+	pub(super) fn seek(&mut self, ui: &mut Document, file: usize, at: f32) {
+		let Some(last) = self.parts.len().checked_sub(1) else {
+			return;
+		};
+		let aim =
+			Aim { file: file.min(last), at: if at.is_nan() { 0.0 } else { at.clamp(0.0, 1.0) } };
+		self.fold(ui, aim.file, false);
+		let hunk = self.parts[aim.file]
+			.diff
+			.as_ref()
+			.filter(|d| d.indexed())
+			.map_or(0, |d| d.hunk_at(ui, d.offset(ui, aim.at) + LANDED));
+		self.go(ui, Spot { file: aim.file, hunk });
+		self.aim = Some(aim);
+		let to = self.aimed(ui, aim);
+		ui.set_scroll(self.viewport, 0.0, to);
+	}
+
+	/// What the view shows below the stuck header: the file most of it is,
+	/// how far through its lines the view's edges are, and the lines
+	/// themselves once the file's rows are built. `None` before the first
+	/// layout.
+	pub(super) fn in_view(&self, ui: &Document) -> Option<InView> {
+		let page = ui.client_size(self.viewport).h;
+		let header = ui.box_size(self.parts.first()?.head).h;
+		let y = ui.node(self.viewport).scroll.y;
+		let (top, bottom) = (y + header, y + page);
+		if page <= 0.0 || bottom <= top {
+			return None;
+		}
+		let body = |p: &Part| {
+			let start = ui.offset_in(p.body, self.viewport).y;
+			(start, start + ui.box_size(p.body).h)
+		};
+		let shown = |p: &Part| {
+			let (start, end) = body(p);
+			(end.min(bottom) - start.max(top)).max(0.0)
+		};
+		let file = (0..self.parts.len())
+			.rev()
+			.max_by(|&a, &b| shown(&self.parts[a]).total_cmp(&shown(&self.parts[b])))
+			.filter(|&i| shown(&self.parts[i]) > 0.0)
+			.unwrap_or_else(|| self.file_at(ui, y));
+		let part = &self.parts[file];
+		let rows = part.diff.as_ref().filter(|d| d.indexed() && !part.folded);
+		Some(if let Some(diff) = rows {
+			let base = ui.offset_in(diff.body(), self.viewport).y;
+			let (lines, text) = diff.seen(ui, top - base, bottom - base, TEXT_LINES);
+			InView {
+				file,
+				from: diff.share(ui, top - base),
+				to: diff.share(ui, bottom - base),
+				lines,
+				text,
+			}
+		} else {
+			let (start, end) = body(part);
+			let share = |edge: f32| {
+				if end > start {
+					((edge - start) / (end - start)).clamp(0.0, 1.0)
+				} else {
+					0.0
+				}
+			};
+			InView { file, from: share(top), to: share(bottom), lines: None, text: String::new() }
+		})
+	}
+
 	/// Builds the rows of the files within a page of the view, or of where a
 	/// due jump lands, and scrolls or follows the scroll. Whether it moved the
 	/// scroll, to be fitted again.
@@ -368,7 +519,7 @@ impl PatchPane {
 			return false;
 		}
 		let y = if matches!(self.follow, Follow::Due) {
-			self.top(cx.ui, self.current)
+			self.landing(cx.ui)
 		} else {
 			cx.ui.node(self.viewport).scroll.y
 		};
@@ -401,13 +552,16 @@ impl PatchPane {
 	/// Whether it moved the scroll.
 	fn settle(&mut self, ui: &mut Document) -> bool {
 		let y = ui.node(self.viewport).scroll.y;
-		let to = self.top(ui, self.current);
+		let to = self.landing(ui);
 		let max = ui.scroll_size(self.viewport).h - ui.client_size(self.viewport).h;
 		let landed = (y - to).abs() <= LANDED || (to > y && y >= max - LANDED);
 		let scrolled = std::mem::replace(&mut self.fitted, y) != y;
 		match self.follow {
 			Follow::Held if landed => {},
-			Follow::Held if scrolled => self.follow = Follow::Scroll,
+			Follow::Held if scrolled => {
+				self.follow = Follow::Scroll;
+				self.aim = None;
+			},
 			// Held, but what is above it or the end moved.
 			Follow::Due | Follow::Held => {
 				ui.scroll_to(self.viewport, 0.0, to, ScrollBehavior::Auto);
@@ -433,17 +587,18 @@ impl PatchPane {
 
 	pub(super) fn click(&mut self, ui: &mut Document, target: NodeId) -> Act {
 		let hit = |node: NodeId| ui.inclusive_ancestors(target).any(|n| n == node);
-		if let Some(i) = self.layout.iter().position(|&b| hit(b)) {
+		let controls = self.controls.as_ref();
+		if let Some(i) = controls.and_then(|c| c.layout.iter().position(|&b| hit(b))) {
 			let split = i == 1;
 			if self.total > 0 && self.split != split {
 				self.split = split;
 				self.show_layout(ui);
 				self.follow = Follow::Due;
 			}
-		} else if let Some(i) = self.nav.iter().position(|&b| hit(b)) {
+		} else if let Some(i) = controls.and_then(|c| c.nav.iter().position(|&b| hit(b))) {
 			self.step(ui, if i == 0 { -1 } else { 1 });
 		} else if let Some(file) = self.parts.iter().position(|p| hit(p.head)) {
-			if hit(self.parts[file].mark) {
+			if self.parts[file].mark.is_some_and(hit) {
 				return Act::Mark(file);
 			}
 			self.fold(ui, file, !self.parts[file].folded);

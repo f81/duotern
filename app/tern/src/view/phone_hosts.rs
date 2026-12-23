@@ -7,8 +7,13 @@
 //! says its tabs keep running there), and a long press offers the same
 //! and its notices switch. Then the saved hosts not connected now and the
 //! hosts your hosts' machines saved and share, a tap connecting each.
-//! Under them: Connect a computer (scan its code) and Add a host by
-//! address; then New session and Settings. The drawer's host card and the
+//! Under them, with the Tailscale library, a Tailscale section: one row a
+//! tailnet signed in to (its login, its name and number of computers; a tap
+//! shows its computers, a swipe left or a long press offers Sign out, which
+//! asks nothing since signing in again is one tap) and Sign in to another
+//! tailnet. Then: Connect a computer (scan its code), Add a host by
+//! address and, while no tailnet is listed, Sign in to Tailscale;
+//! then New session and Settings. The drawer's host card and the
 //! welcome's `‹ Hosts` open it; it covers the window until a host is
 //! chosen (Esc or Android Back go to the current host's Home).
 
@@ -16,6 +21,8 @@ use stencil_i18n::tr;
 use stencil_ui::{Document, Key, NodeId, PointerButton, ui};
 use tern_icons::Icon;
 
+#[cfg(native)]
+use super::tailnet::sheet::{self, Listed};
 use super::{
 	Tern,
 	commands::Command,
@@ -38,11 +45,32 @@ pub struct Page {
 /// The page's inputs, including changes to an offer under the same address.
 #[derive(Default, PartialEq, Eq)]
 struct Listing {
-	hosts:  Vec<Item>,
+	hosts:   Vec<Item>,
 	#[cfg(native)]
-	saved:  Vec<OfferRow>,
+	saved:   Vec<OfferRow>,
 	#[cfg(native)]
-	shared: Vec<OfferRow>,
+	shared:  Vec<OfferRow>,
+	#[cfg(native)]
+	tailnet: Tailnets,
+}
+
+/// What the page lists of Tailscale.
+#[cfg(native)]
+#[derive(Default, PartialEq, Eq)]
+struct Tailnets {
+	/// This build has the library: the page offers signing in.
+	available: bool,
+	/// The tailnets listed, in the order they were added.
+	accounts:  Vec<Listed>,
+}
+
+/// A row of the Tailscale section.
+#[cfg(native)]
+enum Tail<'a> {
+	/// A tailnet signed in to.
+	Account(&'a Listed),
+	/// Sign in to another tailnet, the section's last row.
+	Another,
 }
 
 /// A host as the page lists it.
@@ -130,7 +158,17 @@ fn render(ui: &mut Document, root: NodeId, list: &Listing) {
 	let (saved, shared) = (!list.saved.is_empty(), !list.shared.is_empty());
 	#[cfg(wasm)]
 	let (saved, shared) = (false, false);
+	#[cfg(native)]
+	let (tail_add, tail_rows) = (
+		// A tailnet listed already shows its computers: adding from it is its
+		// row's tap, and its menu's.
+		(list.tailnet.available && list.tailnet.accounts.is_empty()).then(|| tr!("tailnet.sign_in")),
+		!list.tailnet.accounts.is_empty(),
+	);
+	#[cfg(wasm)]
+	let (tail_add, tail_rows) = (None::<std::borrow::Cow<'static, str>>, false);
 	let mut hosts_group = None;
+	let mut tail_group: Option<NodeId> = None;
 	let mut saved_group: Option<NodeId> = None;
 	let mut shared_group: Option<NodeId> = None;
 	ui!(patch ui, root =>
@@ -150,6 +188,11 @@ fn render(ui: &mut Document, root: NodeId, list: &Listing) {
 						<div class="ps-group hp-group" role="list" aria-label={tr!("phone.hosts.your_computers")}
 							ref={&mut hosts_group}/>
 					}
+					if tail_rows {
+						<h3 class="ps-section">{tr!("tailnet.name")}</h3>
+						<div class="ps-group hp-group" role="list" aria-label={tr!("tailnet.name")}
+							ref={&mut tail_group}/>
+					}
 					if saved {
 						<h3 class="ps-section">{tr!("phone.hosts.saved")}</h3>
 						<div class="ps-group hp-group" role="list" aria-label={tr!("phone.hosts.saved")}
@@ -163,7 +206,7 @@ fn render(ui: &mut Document, root: NodeId, list: &Listing) {
 				</div>
 				<h3 class="ps-section">{tr!("phone.hosts.add")}</h3>
 				<div class="ps-group hp-group" role="group" aria-label={tr!("phone.hosts.add")}>
-					<button class="ps-row hp-add tp-press" type="button" hidden={!stencil_platform::camera::SUPPORTED}
+					<button class="ps-row hp-add tp-press" type="button" hidden={!stencil_platform::camera::present()}
 						on:click={|doc, _| crate::view::defer(doc, |app| {
 							close(app);
 							#[cfg(native)]
@@ -178,6 +221,17 @@ fn render(ui: &mut Document, root: NodeId, list: &Listing) {
 						})}>
 						<i:server/><span class="ps-lbl">{tr!("phone.hosts.add_a_host_by_address")}</span><span class="ps-val">{tr!("phone.hosts.ssh_tailnet")}</span>
 					</button>
+					if let Some(label) = &tail_add {
+						<button class="ps-row hp-add tp-press" type="button"
+							on:click={|doc, _| crate::view::defer(doc, |app| {
+								#[cfg(native)]
+								super::tailnet::open(app);
+								#[cfg(wasm)]
+								let _ = app;
+							})}>
+							<i:globe/><span class="ps-lbl">{label.to_string()}</span>
+						</button>
+					}
 				</div>
 				<h3 class="ps-section">{here}</h3>
 				<div class="ps-group hp-group" role="group" aria-label={tr!("phone.hosts.this_host")}>
@@ -214,6 +268,31 @@ fn render(ui: &mut Document, root: NodeId, list: &Listing) {
 	}
 	#[cfg(native)]
 	{
+		if let Some(group) = tail_group {
+			ui.reconcile_children(
+				group,
+				list
+					.tailnet
+					.accounts
+					.iter()
+					.map(|row| (group, Some(row.id), Tail::Account(row)))
+					.chain(std::iter::once((group, None, Tail::Another))),
+				|doc, parent, _, item| match item {
+					Tail::Account(row) => {
+						let wrap = phone_swipe::wrap(doc, parent);
+						let button = tail_button(doc, wrap, row);
+						tail_acts(doc, wrap, button, row);
+						wrap
+					},
+					Tail::Another => another_button(doc, parent),
+				},
+				|doc, wrap, _, item| {
+					if let Tail::Account(row) = item {
+						tail_button(doc, wrap, row);
+					}
+				},
+			);
+		}
 		if let Some(group) = saved_group {
 			ui.reconcile_children(
 				group,
@@ -348,6 +427,8 @@ pub fn sync(app: &mut Tern) {
 		saved,
 		#[cfg(native)]
 		shared,
+		#[cfg(native)]
+		tailnet: tailnets(),
 	};
 	let root = app.phone_ui.bar.hosts.root;
 	if app.ui.state::<Listing>(root) != Some(&next) {
@@ -406,6 +487,119 @@ fn offers(app: &Tern) -> (Vec<OfferRow>, Vec<OfferRow>) {
 		})
 		.collect();
 	(saved, shared)
+}
+
+/// The tailnets signed in to, as the page lists them (none where the build
+/// has no Tailscale library).
+#[cfg(native)]
+fn tailnets() -> Tailnets {
+	if !crate::tailnet::available() {
+		return Tailnets::default();
+	}
+	Tailnets { available: true, accounts: sheet::listed() }
+}
+
+/// Patches one tailnet's row in its swipe wrapper. A tap shows the
+/// tailnet's computers; a hold opens its menu.
+#[cfg(native)]
+fn tail_button(doc: &mut Document, wrap: NodeId, row: &Listed) -> NodeId {
+	let button = ui!(retain doc, wrap => <button/>);
+	let id = row.id;
+	let label = format!("{}, {}", row.title, row.line);
+	ui!(patch doc, button =>
+		<button class="hp-host tp-press" role="listitem" aria-label={label}
+			on:click={move |doc, _| crate::view::defer(doc, move |app| {
+				if phone_swipe::swallow(app) {
+					return;
+				}
+				touch::haptic(app, Haptic::Light);
+				super::tailnet::open_at(app, id);
+			})}
+			on:pointerdown={move |doc, ev| {
+				if ev.button == PointerButton::Secondary {
+					ev.prevent();
+					crate::view::defer(doc, move |app| {
+						touch::haptic(app, Haptic::Medium);
+						tail_menu(app, id);
+					});
+				}
+			}}>
+			<span class="hp-av tnt-av" aria-hidden="true"><i:globe/></span>
+			<span class="hp-tx">
+				<span class="hp-nm"><span class="hp-name">{&row.title}</span></span>
+				<span class="hp-line">{&row.line}</span>
+			</span>
+			<span class="hp-chev" aria-hidden="true"><i:chev-r/></span>
+		</button>
+	);
+	button
+}
+
+/// Mounts a tailnet's swipe-left Sign out under `wrap`, over its `button`.
+#[cfg(native)]
+fn tail_acts(doc: &mut Document, wrap: NodeId, button: NodeId, row: &Listed) {
+	let id = row.id;
+	let acts = vec![Act::new(tr!("tailnet.sign_out"), "close", move |app| sheet::sign_out(app, id))];
+	phone_swipe::actions(doc, wrap, button, acts);
+}
+
+/// Mounts the Tailscale section's last row under `parent`: Sign in to another
+/// tailnet.
+#[cfg(native)]
+fn another_button(doc: &mut Document, parent: NodeId) -> NodeId {
+	let button = doc.create(stencil_ui::Tag::Button);
+	doc.append(parent, button);
+	ui!(patch doc, button =>
+		<button class="ps-row hp-add tp-press" type="button"
+			on:click={|doc, _| crate::view::defer(doc, |app| {
+				super::tailnet::open(app);
+				super::tailnet::press(app, super::tailnet::Does::SignIn, None);
+			})}>
+			<i:plus/><span class="ps-lbl">{tr!("tailnet.another")}</span>
+		</button>
+	);
+	button
+}
+
+/// Tailnet `id`'s long-press menu, shown as its login: Add from Tailscale,
+/// Sign out.
+#[cfg(native)]
+fn tail_menu(app: &mut Tern, id: u32) {
+	let Some(login) = sheet::listed()
+		.into_iter()
+		.find(|row| row.id == id)
+		.map(|row| row.title)
+	else {
+		return;
+	};
+	let sheet = Spec::new(login)
+		.at(phone_sheet::Detent::Medium)
+		.class("hp-menu");
+	phone_sheet::open(app, sheet, move |app, parts| {
+		let ui = &mut app.ui;
+		let group = phone_sheet::group(ui, parts.page, &tr!("tailnet.name"));
+		Row::new(tr!("tailnet.add"))
+			.icon(Icon::Plus)
+			.key("add")
+			.on_click(move |doc| {
+				crate::view::defer(doc, move |app| {
+					phone_sheet::close(app);
+					super::tailnet::open_at(app, id);
+				});
+			})
+			.mount(ui, group);
+		Row::new(tr!("tailnet.sign_out"))
+			.icon(Icon::Plug)
+			.destructive()
+			.key("sign-out")
+			.on_click(move |doc| {
+				crate::view::defer(doc, move |app| {
+					phone_sheet::close(app);
+					sheet::sign_out(app, id);
+				});
+			})
+			.mount(ui, group);
+	});
 }
 
 /// Saved offers have a swipe wrapper; the button stays above its actions.

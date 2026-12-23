@@ -85,6 +85,8 @@ pub mod disasm;
 pub mod dock;
 pub mod draft;
 pub mod drain;
+#[cfg(native)]
+pub mod duo;
 mod edge_panel;
 pub mod explorer;
 pub mod extrakeys;
@@ -166,6 +168,8 @@ pub mod profiler;
 pub mod push;
 #[cfg(native)]
 pub mod qol;
+#[cfg(native)]
+mod qr;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub mod quick;
 pub mod quicklook;
@@ -215,6 +219,8 @@ pub mod tabcard;
 pub mod tabdrag;
 mod tabrow;
 pub mod tabswipe;
+#[cfg(native)]
+mod tailnet;
 pub mod term_actions;
 pub mod term_blocks;
 pub mod term_history;
@@ -345,6 +351,8 @@ pub struct ShellMode {
 	pub embed: bool,
 	/// Whether this is the quick-terminal window.
 	pub quick: bool,
+	/// Whether this window is the upper one of two screens.
+	pub duo:   bool,
 }
 
 /// Focused pane and tab identity provided on the document root for retained
@@ -491,6 +499,13 @@ pub struct Tern {
 	pub recorder:             record::Recorder,
 	/// The phone shell's views ([`PhoneUi`]).
 	pub phone_ui:             PhoneUi,
+	/// Both screens of a handheld that has two ([`duo`]).
+	#[cfg(native)]
+	pub duo:                  duo::Duo,
+	/// Signing in to Tailscale and getting Tern running on a computer of
+	/// the tailnet ([`tailnet`]).
+	#[cfg(native)]
+	pub tailnet:              tailnet::Flow,
 	/// Tab peek and Mission Control.
 	pub peek:                 peek::Peek,
 	/// Parked panes: the pile and the hand.
@@ -789,6 +804,15 @@ impl Tern {
 		}
 	}
 
+	/// Whether this window is the upper one of two screens ([`duo`]), which
+	/// shows one agent at a time without the window's tabs and bars.
+	pub const fn is_duo(&self) -> bool {
+		#[cfg(native)]
+		return self.duo.on();
+		#[cfg(not(native))]
+		false
+	}
+
 	/// Whether this window is the quick terminal ([`quick`]; never off the
 	/// desktop).
 	pub const fn is_quick(&self) -> bool {
@@ -885,6 +909,10 @@ impl Tern {
 			received: received::Received::default(),
 			recorder: record::Recorder::default(),
 			phone_ui: PhoneUi::default(),
+			#[cfg(native)]
+			duo: duo::Duo::default(),
+			#[cfg(native)]
+			tailnet: tailnet::Flow::default(),
 			peek: peek::Peek::default(),
 			park: park::View::default(),
 			thumbs: thumbs::Thumbs::default(),
@@ -1045,6 +1073,10 @@ impl Tern {
 		push::install(&mut app);
 		#[cfg(native)]
 		received::install(&mut app);
+		#[cfg(native)]
+		duo::install(&mut app);
+		#[cfg(native)]
+		tailnet::install(&mut app);
 		attention::install(&mut app);
 		link::install(&mut app);
 		complete::install(&mut app);
@@ -1208,6 +1240,8 @@ impl Tern {
 		self.apply_text_snap();
 		self.apply_theme(true);
 		plugins::sync_css(self);
+		#[cfg(native)]
+		duo::apply(self);
 		phone::apply(self);
 		let root = self.ui.root();
 		let mut policy = self

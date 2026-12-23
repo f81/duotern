@@ -1,0 +1,33 @@
+# The computer in use stops answering on two screens: what it showed stays,
+# dimmed, the upper screen says it reconnects and the lower one that what is
+# said waits. Once it is given up on, the lower one offers to try again.
+speech access ready
+duo on
+size 833 468 2.30625
+target lower
+size 640 480 2
+target main
+remote loopback can@devbox
+ready
+surface-play "goldens/fixtures/omp-chat.jsonl"
+wait 600
+remote state devbox stalled
+wait 1500
+shot duo-away-upper
+target lower
+shot duo-away
+# The board.
+click 503 36
+wait 600
+shot duo-away-board
+target main
+wait 100
+shot duo-away-board-upper
+target lower
+click 320 265
+target main
+remote state devbox failed The host did not answer: no reply on UDP 8376 within 10s
+wait 600
+shot duo-away-failed-upper
+target lower
+shot duo-away-failed

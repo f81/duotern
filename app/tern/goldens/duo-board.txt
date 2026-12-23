@@ -1,0 +1,50 @@
+# Every agent on the wall above, a key for each below.
+speech access ready
+duo on
+size 833 468 2.30625
+ready
+surface-play "goldens/fixtures/park-hacky.jsonl"
+tab new
+ready
+surface-play "goldens/fixtures/park-bench.jsonl"
+tab new
+ready
+surface-play "goldens/fixtures/park-docs.jsonl"
+tab new
+ready
+surface-play "goldens/fixtures/park-ext.jsonl"
+tab new
+ready
+surface-play "goldens/fixtures/park-omp2.jsonl"
+tab new
+ready
+surface-play "goldens/fixtures/park-perm.jsonl"
+target lower
+size 640 480 2
+target main
+wait 600
+duo scene board
+wait 600
+shot duo-board-upper
+target lower
+shot duo-board-lower
+# A finger from one key onto the next talks to both.
+down 120 150
+wait 400
+target main
+speech listening
+speech level 60
+wait 100
+target lower
+move 330 150
+wait 240
+target main
+speech level 70
+speech partial "Rebase onto main"
+wait 240
+freeze-anims
+shot duo-board-heard
+target lower
+shot duo-board-held
+thaw
+up 330 150

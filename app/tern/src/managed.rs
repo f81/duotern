@@ -19,7 +19,7 @@
 //! Once asked (the palette's Install omp, `view::managed`), Tern installs omp,
 //! the oh-my-pi coding agent's command line
 //! (one executable), into a folder of its own, keeps it on the newest stable
-//! build from build.stencil.so ([`update::build_url`]), puts it first on
+//! build from build.stencil.so ([`builds::build_url`]), puts it first on
 //! `PATH` in the panes it starts ([`pane_path`]) and makes it the `omp` the
 //! user's own shells run where it can ([`global`]), however omp was installed
 //! before (Homebrew, mise, npm or bun, Nix, its installer, or not at all).
@@ -119,7 +119,7 @@ use stencil_encoding::hex;
 use stencil_os::user::Env;
 use stencil_thread::Wake;
 
-use crate::{account, signed, update};
+use crate::{account, builds, signed, update};
 
 /// A product Tern installs and keeps up to date from the build service:
 /// [`OMP`], [`OVNFS`] or [`ABKIT`].
@@ -366,14 +366,14 @@ impl Root {
 	}
 
 	/// Installs omp `version` exactly from the build service
-	/// ([`update::build_url`]) for this machine's target, beside the build
+	/// ([`builds::build_url`]) for this machine's target, beside the build
 	/// `bin/omp` runs (which stays), or as `bin/omp` when Tern runs none
 	/// here yet; its executable (an engine's folder).
 	///
 	/// # Errors
 	/// No such build for this target, or the download or install failed.
 	pub fn install_pinned(&self, version: &str) -> Result<PathBuf, String> {
-		pin(self, &update::build_url(), update::target(), version, &running_from())
+		pin(self, &builds::build_url(), update::target(), version, &running_from())
 	}
 
 	/// `versions`.
@@ -698,58 +698,6 @@ pub(crate) fn plain(version: &str) -> bool {
 			.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'+' | b'_'))
 }
 
-/// Orders two versions as semver does (`1.10.0` after `1.9.0`, a release
-/// after its pre-releases, build metadata ignored); parts that aren't
-/// numbers compare as text.
-pub fn compare_versions(a: &str, b: &str) -> Ordering {
-	/// The version without build metadata, split at its pre-release.
-	fn parts(version: &str) -> (&str, Option<&str>) {
-		let version = version.split_once('+').map_or(version, |(v, _)| v);
-		version
-			.split_once('-')
-			.map_or((version, None), |(core, pre)| (core, Some(pre)))
-	}
-	/// Two dot-separated identifiers: numbers by value and before text.
-	fn identifier(a: &str, b: &str) -> Ordering {
-		match (a.parse::<u64>(), b.parse::<u64>()) {
-			(Ok(a), Ok(b)) => a.cmp(&b),
-			(Ok(_), Err(_)) => Ordering::Less,
-			(Err(_), Ok(_)) => Ordering::Greater,
-			(Err(_), Err(_)) => a.cmp(b),
-		}
-	}
-	let ((core_a, pre_a), (core_b, pre_b)) = (parts(a), parts(b));
-	let (mut xs, mut ys) = (core_a.split('.'), core_b.split('.'));
-	loop {
-		match (xs.next(), ys.next()) {
-			(None, None) => break,
-			(x, y) => match identifier(x.unwrap_or("0"), y.unwrap_or("0")) {
-				Ordering::Equal => {},
-				other => return other,
-			},
-		}
-	}
-	match (pre_a, pre_b) {
-		(None, None) => Ordering::Equal,
-		(None, Some(_)) => Ordering::Greater,
-		(Some(_), None) => Ordering::Less,
-		(Some(a), Some(b)) => {
-			let (mut xs, mut ys) = (a.split('.'), b.split('.'));
-			loop {
-				match (xs.next(), ys.next()) {
-					(None, None) => return Ordering::Equal,
-					(None, Some(_)) => return Ordering::Less,
-					(Some(_), None) => return Ordering::Greater,
-					(Some(x), Some(y)) => match identifier(x, y) {
-						Ordering::Equal => {},
-						other => return other,
-					},
-				}
-			}
-		},
-	}
-}
-
 // ----------------------------------------------------------------- service
 
 /// The build service's answer for a target: the newest stable build's
@@ -835,7 +783,7 @@ fn parse_patch(patch: serde_json::Value) -> Option<FilePatch> {
 		.ok()?;
 	let (from_sha256, sha256) =
 		(patch.from_sha256.to_ascii_lowercase(), patch.sha256.to_ascii_lowercase());
-	(patch.format == "file" && update::is_sha256(&from_sha256) && update::is_sha256(&sha256))
+	(patch.format == "file" && builds::is_sha256(&from_sha256) && builds::is_sha256(&sha256))
 		.then_some(FilePatch { from_sha256, size: patch.size, sha256, url: patch.url })
 }
 
@@ -857,7 +805,7 @@ fn parse_offer(tool: &Tool, body: &[u8]) -> Result<Offer, String> {
 		));
 	}
 	let sha256 = latest.file.sha256.to_ascii_lowercase();
-	if !update::is_sha256(&sha256) {
+	if !builds::is_sha256(&sha256) {
 		return Err(stencil_i18n::tr!(
 			"cli.managed.the_build_service_sent_no_sha_for",
 			name = stencil_i18n::Arg::display(&name),
@@ -994,7 +942,7 @@ fn ask(
 	url: &str,
 	query: &[(&str, &str)],
 ) -> Result<Option<Offer>, String> {
-	let mut response = account::http_agent(Some(API_TIMEOUT))
+	let mut response = crate::http::agent(Some(API_TIMEOUT))
 		.get(url)
 		.query_pairs(query.iter().copied())
 		.header("Accept", stencil_filetype::mime::APPLICATION_JSON)
@@ -1526,7 +1474,7 @@ fn prune(root: &Root, keep: usize, current: Option<&str>, running: &dyn Fn(&Path
 			None => {},
 		}
 	}
-	versions.sort_by(|(a, _), (b, _)| compare_versions(b, a));
+	versions.sort_by(|(a, _), (b, _)| signed::compare_versions(b, a));
 	for (version, path) in versions.iter().skip(keep) {
 		if Some(version.as_str()) == current || running(path) {
 			continue;
@@ -1862,7 +1810,7 @@ impl Manager {
 		let (tx, events) = flume::unbounded();
 		stencil_thread::Builder::new(format!("tern-{}", tool.name), stencil_thread::Qos::User)
 			.spawn(move || {
-				run(Root::locate(tool), &update::build_url(), SYSTEM, auto, &rx, &tx, &wake);
+				run(Root::locate(tool), &builds::build_url(), SYSTEM, auto, &rx, &tx, &wake);
 			})?;
 		Ok(Self { jobs, events })
 	}
@@ -2107,13 +2055,13 @@ fn check(
 	}
 	let newer = offer.as_ref().filter(|offer| {
 		held.is_none()
-			&& installed
-				.as_ref()
-				.is_none_or(|i| match compare_versions(&offer.version, &i.version) {
+			&& installed.as_ref().is_none_or(|i| {
+				match signed::compare_versions(&offer.version, &i.version) {
 					Ordering::Greater => true,
 					Ordering::Equal => false,
 					Ordering::Less => yanked(root.tool, base, &i.version),
-				})
+				}
+			})
 	});
 	let running = (outside.running)();
 	// A newer version without its patch yet, one coming: ask again soon

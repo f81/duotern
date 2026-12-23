@@ -125,15 +125,12 @@ impl Frames {
 		}
 	}
 
-	/// Votes for the highest refresh at the surface's resolution, lowered to
-	/// the user cap. The OS still chooses the rate (including battery and
-	/// thermal limits).
+	/// Votes for the highest refresh at the activity's surface's resolution,
+	/// lowered to the user cap.
 	pub fn configure(&self, app: &AndroidApp, window: &NativeWindow, limit: Option<f64>) {
 		match highest_rate(app) {
 			Ok(hz) if hz.is_finite() && hz > 0.0 => {
-				let hz = limit
-					.filter(|cap| *cap > 0.0)
-					.map_or(hz, |cap| hz.min(cap as f32));
+				let hz = capped(hz, limit);
 				// Some Android window managers cap NativeActivity at 60 Hz
 				// without a window preference, even with a faster surface vote.
 				super::ime::on_ui_thread(app, "set the window refresh rate", move |env, activity| {
@@ -145,20 +142,30 @@ impl Frames {
 					)?;
 					Ok(())
 				});
-				if let Some(set_rate) = self.set_rate {
-					// SAFETY: the window is live; 0 is
-					// FRAME_RATE_COMPATIBILITY_DEFAULT (interactive UI, not
-					// fixed-rate video). This API only switches seamlessly.
-					let result = unsafe { set_rate(window.ptr().as_ptr(), hz, 0) };
-					if result != 0 {
-						tracing::warn!(result, hz, "cannot request the preferred display rate");
-					}
-				}
+				self.vote(window, hz, None);
 			},
 			Ok(_) => {},
 			Err(error) => tracing::warn!(%error, "cannot read the display's refresh rates"),
 		}
 		self.read_refresh(app);
+	}
+
+	/// Votes for `window`'s display to run at `hz`, lowered to the user cap.
+	/// The OS still chooses the rate (including battery and thermal limits).
+	pub fn vote(&self, window: &NativeWindow, hz: f32, limit: Option<f64>) {
+		let hz = capped(hz, limit);
+		if let Some(set_rate) = self.set_rate
+			&& hz.is_finite()
+			&& hz > 0.0
+		{
+			// SAFETY: the window is live; 0 is
+			// FRAME_RATE_COMPATIBILITY_DEFAULT (interactive UI, not
+			// fixed-rate video). This API only switches seamlessly.
+			let result = unsafe { set_rate(window.ptr().as_ptr(), hz, 0) };
+			if result != 0 {
+				tracing::warn!(result, hz, "cannot request the preferred display rate");
+			}
+		}
 	}
 
 	/// API 28/29 have no native refresh callback. Read on surface/configuration
@@ -217,6 +224,13 @@ impl Frames {
 	pub fn period(&self) -> i64 {
 		self.clock.period.load(Ordering::Relaxed)
 	}
+}
+
+/// `hz` lowered to the user cap.
+fn capped(hz: f32, limit: Option<f64>) -> f32 {
+	limit
+		.filter(|cap| *cap > 0.0)
+		.map_or(hz, |cap| hz.min(cap as f32))
 }
 
 /// The activity's display.

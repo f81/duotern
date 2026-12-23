@@ -958,20 +958,21 @@ mod host {
 	use stencil_net::{
 		NodeId, NodeKey,
 		policy::{self, Method, Policy, Privilege},
-		proof,
+		proof, tailscale,
 	};
 	use stencil_os::user::Account;
 
 	use super::{Check, RELAY_TIMEOUT, Report, diag, relay_check};
 	#[cfg(windows)]
 	use crate::daemon::remote::control::{self, Found};
-	use crate::daemon::remote::{
-		DEFAULT_PORT, HOST_KEYS, access, install, relay::default_infra, serve,
-	};
 	#[cfg(unix)]
 	use crate::daemon::remote::{
 		install::{SYSTEMD_UNIT, launchd_service},
 		serve::{Authorized, Refusal, Verdict},
+	};
+	use crate::{
+		daemon::remote::{DEFAULT_PORT, HOST_KEYS, access, install, relay::default_infra, serve},
+		settings::Settings,
 	};
 
 	/// What a failed read of a file the service reads asks for.
@@ -1154,8 +1155,19 @@ mod host {
 		if let (false, Some(state), Some(access)) = (user, &layout.state, &access) {
 			report.add(state_check(state, access));
 		}
-		let (check, policy) = policy_check(access.as_deref(), &layout.me.name);
+		// The user service without `--access` is the one the switch is for.
+		let (devices, login) = if user && args.access.is_none() {
+			let (check, login) =
+				devices_check(Settings::saved_tailscale_devices(), tailscale::own_login);
+			(Some(check), login)
+		} else {
+			(None, None)
+		};
+		let (check, policy) = policy_check(access.as_deref(), &layout.me.name, login.as_deref());
 		report.add(check);
+		if let Some(devices) = devices {
+			report.add(devices);
+		}
 		if let Some(policy) = &policy {
 			report.add(key_check(policy, &layout, args.key.as_deref(), args.target.as_deref()));
 		}
@@ -1253,11 +1265,65 @@ mod host {
 		}
 	}
 
+	/// Whether the user service lets the user's Tailscale devices in
+	/// ([`Settings::tailscale_devices`], `on`), and when it does and a phone
+	/// could use it but cannot, why: Tailscale does not run here (`own`, asked
+	/// only when `on`, failed), or this machine's node is tagged and so has
+	/// no login its owner's devices could match. With the login the devices
+	/// sign in as, when it counts.
+	fn devices_check(
+		on: bool,
+		own: impl FnOnce() -> Result<Option<String>, tailscale::Error>,
+	) -> (Check, Option<String>) {
+		if !on {
+			return (
+				Check::ok(
+					"devices",
+					"off (Settings › Hosts › Sharing › Let my Tailscale devices in): a device of this \
+					 computer's Tailscale account connects with an SSH key or a pairing link",
+				),
+				None,
+			);
+		}
+		match own() {
+			Ok(Some(login)) => (
+				Check::ok(
+					"devices",
+					format!(
+						"on: devices signed in to Tailscale as {login} connect without a pairing link"
+					),
+				),
+				Some(login),
+			),
+			Ok(None) => (
+				Check::warn(
+					"devices",
+					"on, but this machine's Tailscale node is tagged and so has no login: no device is \
+					 let in",
+				)
+				.fix(
+					"sign this machine in to Tailscale as you, not with a tag (tailscale up \
+					 --force-reauth), or use a pairing link",
+				),
+				None,
+			),
+			Err(error) => (
+				Check::warn("devices", format!("on, but no device can be let in: {error}")).fix(
+					"start Tailscale on this machine and sign in, or use a pairing link; the setting \
+					 stays on",
+				),
+				None,
+			),
+		}
+	}
+
 	/// The policy the service reads (`path`; none: user mode's own-keys
-	/// policy for `me`), and whether it lets anyone in.
-	fn policy_check(path: Option<&Path>, me: &str) -> (Check, Option<Policy>) {
+	/// policy for `me`, with `login`, the Tailscale login of the devices let
+	/// in, when there is one), and whether it lets anyone in.
+	fn policy_check(path: Option<&Path>, me: &str, login: Option<&str>) -> (Check, Option<Policy>) {
 		let Some(path) = path else {
-			let policy = Policy::own_keys(me);
+			let policy =
+				login.map_or_else(|| Policy::own_keys(me), |login| Policy::own_devices(me, login));
 			return (Check::ok("policy", policy.describe()), Some(policy));
 		};
 		let policy = match access::load(path) {
@@ -2089,13 +2155,38 @@ mod host {
 			let dir = tempfile::tempdir().expect("tmp");
 			let path = dir.path().join("access.toml");
 			std::fs::write(&path, "# deny-all, as installed\n").expect("policy");
-			let (check, policy) = policy_check(Some(&path), "alice");
+			let (check, policy) = policy_check(Some(&path), "alice", None);
 			assert_eq!(check.status, super::super::Status::Fail, "{check}");
 			let fix = check.fix.expect("a fix");
 			assert!(fix.contains("[[allow]]") && fix.contains("\"alice\""), "{fix}");
 			assert!(policy.is_some_and(|p| p.is_empty()));
-			let (missing, _) = policy_check(Some(&dir.path().join("none.toml")), "alice");
+			let (missing, _) = policy_check(Some(&dir.path().join("none.toml")), "alice", None);
 			assert_eq!(missing.status, super::super::Status::Fail, "a missing policy denies all");
+		}
+
+		#[test]
+		fn the_devices_line_says_whether_the_switch_is_on_and_why_a_phone_could_not_use_it() {
+			use super::super::Status;
+			let (off, login) =
+				devices_check(false, || unreachable!("Tailscale is asked only when on"));
+			assert_eq!((off.status, login), (Status::Ok, None));
+			assert!(off.detail.starts_with("off"), "{off}");
+			let (on, login) = devices_check(true, || Ok(Some(String::from("me@github"))));
+			assert_eq!((on.status, login.as_deref()), (Status::Ok, Some("me@github")));
+			assert!(on.detail.starts_with("on") && on.detail.contains("me@github"), "{on}");
+			let (tagged, login) = devices_check(true, || Ok(None));
+			assert_eq!((tagged.status, login), (Status::Warn, None));
+			assert!(tagged.detail.contains("tagged") && tagged.fix.is_some(), "{tagged}");
+			let (stopped, login) = devices_check(true, || Err(tailscale::Error::NotRunning));
+			assert_eq!((stopped.status, login), (Status::Warn, None));
+			assert!(
+				stopped.detail.contains("on, but") && stopped.detail.contains("not running"),
+				"{stopped}"
+			);
+			let (_, policy) = policy_check(None, "alice", Some("alice@github"));
+			assert!(policy.is_some_and(|p| p.describe().contains("alice@github")));
+			let (check, _) = policy_check(None, "alice", None);
+			assert!(!check.detail.contains("Tailscale"), "{check}");
 		}
 
 		#[test]
@@ -2127,7 +2218,7 @@ mod host {
 				),
 			)
 			.expect("policy");
-			let (check, policy) = policy_check(Some(&path), "alice");
+			let (check, policy) = policy_check(Some(&path), "alice", None);
 			assert_eq!(check.status, super::super::Status::Ok, "{check}");
 			let policy = policy.expect("parsed");
 			let authorized = home.path().join(".ssh/authorized_keys");

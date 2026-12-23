@@ -45,15 +45,13 @@
 //! ([`grow`]).
 //!
 //! While it is open the hand reads its panes again every [`REFRESH_MS`]: a
-//! chat is read once per epoch of its document ([`Chat`]).
+//! chat is read once per epoch of its document ([`Reads`]).
 
-use std::{borrow::Cow, fmt::Write as _, path::PathBuf};
+use std::{borrow::Cow, fmt::Write as _};
 
-use stencil_hash::HashMap;
 use stencil_i18n::tr;
 use stencil_kit::{Kbd, motion::OUT};
 use stencil_math::{Size, Vec2};
-use stencil_term::surface::EpochId;
 use stencil_ui::{
 	Document, Event, Key, NodeId, PointerButton, TimerId,
 	css::{Length, Property as P, Transform},
@@ -62,13 +60,12 @@ use stencil_ui::{
 
 use super::{
 	Suit, Tern,
-	digest::{Chat, Digest, Reach, Step, Tick, Went},
+	digest::{Digest, Reach, Reads, Step, Tick, Went},
 	face, pile, slot,
 	table::{self, COLUMNS, Entry, Slot, Table},
 	turn,
 };
 use crate::{
-	plugins::ops::agents::chat,
 	session::{Pane, Session},
 	view::{
 		deck::{self, Deck},
@@ -223,16 +220,6 @@ enum HandAction {
 	Close,
 }
 
-/// What the hand keeps of a pane's chat between reads.
-struct Read {
-	/// The document epoch `chat` was read at.
-	epoch: Option<EpochId>,
-	/// Where its agent works.
-	cwd:   PathBuf,
-	/// What its chat says.
-	chat:  Chat,
-}
-
 /// The hand's views and state.
 #[derive(Default)]
 pub(super) struct Hand {
@@ -271,7 +258,7 @@ pub(super) struct Hand {
 	/// The cards' places.
 	laid:     Table,
 	/// The chats read.
-	reads:    HashMap<u64, Read>,
+	reads:    Reads,
 	/// The next read of the panes.
 	refresh:  Option<TimerId>,
 	/// The end of the deal's settling.
@@ -637,27 +624,11 @@ pub(super) fn render(app: &mut Tern) {
 	let Tern { session: s, park, .. } = app;
 	let hand = &mut park.hand;
 	let deck = s.park();
-	hand.reads.retain(|pane, _| deck.holds(*pane));
+	hand.reads.retain(|pane| deck.holds(pane));
 	hand.cards.clear();
 	for pane in deck.cards() {
 		let Some(p) = s.pane(pane) else { continue };
-		let digest = if let Some(surface) = chat(p) {
-			let doc = surface.doc();
-			let read = hand.reads.entry(pane).or_insert_with(|| Read {
-				epoch: None,
-				cwd:   PathBuf::new(),
-				chat:  Chat::default(),
-			});
-			let epoch = doc.epoch();
-			if read.epoch != Some(epoch) || read.cwd != p.dir.path {
-				read.cwd.clone_from(&p.dir.path);
-				read.chat = Chat::read(doc, &read.cwd);
-				read.epoch = Some(epoch);
-			}
-			Digest::of(s, p, Some(&read.chat), now)
-		} else {
-			Digest::of(s, p, None, now)
-		};
+		let digest = hand.reads.digest(s, p, now);
 		hand.cards.push((pane, digest));
 	}
 	hand.cards.sort_by(|(_, a), (_, b)| {

@@ -8,13 +8,13 @@ use stencil_net::{
 	Conn,
 	frame::{read_frame, read_stream_header, write_frame},
 	gate::Arriving,
-	proof,
+	proof, tailscale,
 };
 use tokio::sync::watch;
 
 use super::{
-	accounts::names,
-	auth::Cause,
+	accounts::{Accounts, names},
+	auth::{Cause, admit, identify, over_tailscale},
 	connection::{Authed, preauth},
 	proxy::{
 		AUDIO_PRIORITY, FRONT_PRIORITY, HISTORY_PRIORITY, Lane, Lanes, PANE_PRIORITY, Writers,
@@ -1049,7 +1049,7 @@ fn a_window_updates_a_users_service_over_its_link_from_the_build_index() {
 	assert!(server.updates.restart.exe.lock().is_none(), "nothing asked of it yet");
 
 	// The window resolves the build for that target and sends it.
-	let offer = updates::latest(&base, &service.target, None)
+	let offer = crate::builds::latest(&base, &service.target, None)
 		.expect("the index answers")
 		.expect("a build");
 	let mut seen = Vec::new();
@@ -1876,4 +1876,134 @@ fn a_device_pinned_to_a_hosts_legacy_key_moves_to_its_new_one() {
 	let error = client::probe(&by_id, &Options { known_hosts: other, ..options(0) })
 		.expect_err("a legacy pin past the cutoff");
 	assert_eq!(error, ConnectError::LegacyHost { authority: old.to_string() });
+}
+
+/// A direct connection from `remote` to this host's `local`.
+fn direct(remote: &str, local: Option<&str>) -> PeerAddr {
+	PeerAddr {
+		remote: remote.parse().expect("an address"),
+		local:  local.map(|ip| ip.parse().expect("an address")),
+	}
+}
+
+#[test]
+fn only_a_direct_connection_over_the_tailscale_interface_may_claim_an_identity() {
+	let listed = [
+		(String::from("tailscale0"), "100.64.0.1".parse::<std::net::IpAddr>().expect("ip")),
+		(String::from("tailscale0"), "fd7a:115c:a1e0::1".parse().expect("ip")),
+		(String::from("eth0"), "192.168.1.5".parse().expect("ip")),
+		(String::from("eth1"), "100.100.0.7".parse().expect("ip")),
+		(String::from("CloudflareWARP"), "100.96.0.2".parse().expect("ip")),
+	];
+	let interfaces = || listed.to_vec();
+	assert!(
+		over_tailscale(&direct("100.64.0.9:5000", Some("100.64.0.1")), interfaces),
+		"a tailnet peer that reached the Tailscale address"
+	);
+	assert!(
+		!over_tailscale(&direct("100.64.0.9:5000", Some("192.168.1.5")), interfaces),
+		"a tailnet source address that arrived on the LAN is spoofed"
+	);
+	assert!(
+		!over_tailscale(&direct("100.64.0.9:5000", Some("100.96.0.2")), interfaces),
+		"Cloudflare Mesh says nothing of who connects"
+	);
+	assert!(
+		!over_tailscale(&direct("100.64.0.9:5000", None), interfaces),
+		"an unknown local address proves nothing"
+	);
+	assert!(
+		!over_tailscale(&direct("192.168.1.9:5000", Some("100.64.0.1")), interfaces),
+		"the peer's address must be a tailnet one"
+	);
+	assert!(
+		over_tailscale(&direct("[fd7a:115c:a1e0::9]:5000", Some("100.64.0.1")), interfaces),
+		"another device's address in the other family passes"
+	);
+	assert!(
+		!over_tailscale(&direct("100.64.0.1:5000", Some("100.64.0.1")), interfaces),
+		"this machine's own tailnet address to itself is its own node's, not a device's"
+	);
+	assert!(
+		!over_tailscale(&direct("[fd7a:115c:a1e0::1]:5000", Some("100.64.0.1")), interfaces),
+		"its own IPv6 address to its IPv4 service, likewise"
+	);
+	assert!(
+		!over_tailscale(&direct("[::ffff:100.64.0.1]:5000", Some("100.64.0.1")), interfaces),
+		"in IPv4-mapped form too"
+	);
+	assert!(
+		!over_tailscale(&direct("100.100.0.7:5000", Some("100.64.0.1")), interfaces),
+		"a tailnet address on any interface of this machine is its own"
+	);
+	assert!(
+		!over_tailscale(&direct("[fd5e:7e1c:a1a7::1]:1", Some("100.64.0.1")), || {
+			panic!("a relayed peer never counts, so the interfaces are not listed")
+		}),
+		"a relayed peer never counts"
+	);
+}
+
+/// What a user's own service says of the Tailscale peer whose `whois`
+/// principal is `principal`, as the lookup of authentication runs it: `own`
+/// is what this machine's `own_login` answers while the user lets their
+/// Tailscale devices in, `None` while they do not. `Err`: the lookup failed;
+/// `Ok(None)`: no user is named.
+fn own_service_says(
+	me: &Account,
+	principal: &str,
+	own: Option<Result<Option<&str>, tailscale::Error>>,
+) -> Result<Option<Result<Account, Refusal>>, String> {
+	let authorized = PathBuf::from("/nonexistent/authorized_keys");
+	let accounts = Accounts::Served { account: me, authorized: &authorized };
+	let user = own.is_some().then_some(me.name.as_str());
+	let own_login = || {
+		own.expect("this machine's login is asked only while the devices are let in")
+			.map(|login| login.map(str::to_owned))
+	};
+	let whois =
+		|| Ok(tailscale::Whois { principal: principal.to_owned(), node: String::from("phone") });
+	let (who, rules) = identify(user, Policy::own_keys(&me.name), whois, own_login)?;
+	Ok(admit(accounts, &rules, None, &who.principal).map(|(admitted, _)| admitted))
+}
+
+#[test]
+fn a_users_own_service_lets_in_only_the_owners_untagged_tailscale_devices() {
+	let me = Account::current().expect("an account");
+	let on = |login: &'static str| Some(Ok(Some(login)));
+	let says = |principal: &str, own| own_service_says(&me, principal, own).expect("looked up");
+	assert_eq!(says("can@github", on("can@github")), Some(Ok(me.clone())), "the owner's own device");
+	assert_eq!(
+		says("Can@GitHub", on("can@github")),
+		Some(Ok(me.clone())),
+		"a login in another case is the same login"
+	);
+	assert_eq!(
+		says("other@github", on("can@github")),
+		Some(Err(Refusal::NoRule)),
+		"another login on the tailnet"
+	);
+	assert_eq!(
+		says("tag:ci", on("can@github")),
+		Some(Err(Refusal::NoRule)),
+		"a tagged peer is identified by its tag, never as the owner"
+	);
+	assert_eq!(
+		says("can@github", None),
+		Some(Err(Refusal::NoRule)),
+		"with the setting off a Tailscale identity admits nobody, the owner's too"
+	);
+	let tagged = own_service_says(&me, "can@github", Some(Ok(None))).expect_err("no login to match");
+	assert!(tagged.contains("tagged"), "{tagged}");
+	let stopped = own_service_says(&me, "can@github", Some(Err(tailscale::Error::NotRunning)))
+		.expect_err("a failed lookup admits nobody");
+	assert!(stopped.starts_with("own login:"), "{stopped}");
+	let unknown = identify(
+		Some(&me.name),
+		Policy::own_keys(&me.name),
+		|| Err(tailscale::Error::NotInstalled),
+		|| panic!("the own login is asked only after the peer was identified"),
+	)
+	.expect_err("a failed whois admits nobody");
+	assert!(unknown.starts_with("whois:"), "{unknown}");
 }

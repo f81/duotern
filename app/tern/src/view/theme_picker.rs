@@ -309,8 +309,14 @@ const OVERLAY: &str = "user-theme.css";
 /// catalog read the file), replaced only when it differs from the one shown
 /// ([`Tern::overlay`]). Nothing transitions: the change lands at once.
 pub fn tint(app: &mut Tern, variant: &Variant, sheet: Option<&str>) {
-	let root = app.ui.root();
-	let mut style = app.ui.style(root);
+	wear(&mut app.ui, variant, app.overlay.as_deref(), sheet);
+}
+
+/// Dresses window document `ui` in `variant` with the CSS overlay `sheet`
+/// in place of the one it wears, `worn` ([`tint`]).
+pub fn wear(ui: &mut Document, variant: &Variant, worn: Option<&str>, sheet: Option<&str>) {
+	let root = ui.root();
+	let mut style = ui.style(root);
 	for (name, color) in variant.tokens() {
 		style.var(name, Rgba::from(color));
 	}
@@ -320,17 +326,17 @@ pub fn tint(app: &mut Tern, variant: &Variant, sheet: Option<&str>) {
 			None => style.clear_var(name),
 		};
 	}
-	if app.overlay.as_deref() != sheet {
+	if worn != sheet {
 		match sheet {
 			Some(css) => {
-				app.ui.replace_sheet_in(OVERLAY, css, SheetOrigin::Override);
+				ui.replace_sheet_in(OVERLAY, css, SheetOrigin::Override);
 			},
 			None => {
-				app.ui.remove_sheet(OVERLAY);
+				ui.remove_sheet(OVERLAY);
 			},
 		}
 	}
-	app.ui.add_class(root, "tn-themed");
+	ui.add_class(root, "tn-themed");
 }
 
 /// Supply the picked appearance's looks once per opening, slot or catalog

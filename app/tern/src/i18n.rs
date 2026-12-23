@@ -19,6 +19,8 @@ stencil_i18n::catalog! {
 		"locales/github_tabs.toml",
 		"locales/blocks.toml",
 		"locales/files_carly.toml",
+		"locales/duo.toml",
+		"locales/tailnet.toml",
 		"locales/daemon.toml",
 		"locales/cli.toml",
 	],

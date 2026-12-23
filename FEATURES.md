@@ -83,6 +83,8 @@ Guide: [`docs/src/guide/remote.md`](docs/src/guide/remote.md). Transport: [`lib/
 - **Remote blocks.** Notebooks, SQLite, git, boards and profiling work on remote hosts and in browser tabs ([changelog 0.8.0](app/tern/CHANGELOG.md)). The Files pane works on the host; `tern upload` and `tern download` move files between machines.
 - **Diagnostics.** `tern remote doctor [user@]HOST` tests the address, keys, UDP, the relay, the pinned key and login one by one, and prints the fix for whatever fails.
 - **Phones and tablets.** The iPhone, iPad and Android apps drive a computer's sessions. Connect from mobile… shows a QR pairing code; `tern remote pair` prints one on a headless machine. An agent waiting on you sends a push notification, and running agents show as a Live Activity on the Lock Screen and Dynamic Island (iOS 17.2 or later) or an ongoing notification (Android) with Allow and Deny ([`docs/src/guides/mobile.md`](docs/src/guides/mobile.md)).
+- **Tailscale inside the app.** The Android app joins your tailnet itself with Tailscale's tsnet, without the Tailscale app or a VPN: sign in in a browser or by QR code, pick a computer, and Tern connects or sets itself up there over SSH ([`lib/tailnet`](lib/tailnet/src/lib.rs)). A computer can let its owner's Tailscale devices in without a pairing code (Settings › Hosts).
+- **Handhelds with two screens.** On Android handhelds such as the Retroid Duo Lite the upper screen shows agents' chats, a wall of all of them or their diffs, and the lower one takes speech, touch and game controls: hold to talk, answer an approval by voice, run a finger along the changed files ([`app/tern/src/view/duo`](app/tern/src/view/duo/mod.rs)).
 - **In a browser.** `tern web serve` serves a WebAssembly client that draws the terminal on a `<canvas>` with WebGPU ([`app/tern-web`](app/tern-web/src/lib.rs)).
 - **Windows as a host.** Connect from mobile, `tern remote serve` and Add remote host work with a Windows PC as the host ([changelog 0.9.7](app/tern/CHANGELOG.md)).
 - **Remote live voice.** omp's `/live` on another machine can use the microphone and speaker of the Tern you view it from, with echo cancellation, noise suppression and auto gain ([`docs/src/protocol/live-audio.md`](docs/src/protocol/live-audio.md)).
@@ -309,7 +311,7 @@ Guide: [`docs/src/guide/settings.md`](docs/src/guide/settings.md).
 | Windows | x86-64, ARM64 | Signed installer and portable ZIP, `tern.com` console launcher so `tern ls` prints where it was typed ([`app/tern-console`](app/tern-console/src/main.rs)), Explorer "Open in Tern" and Open with, Acrylic backdrop blur, Snap Layouts from Tern's own window controls, WSL shells |
 | Linux | x86-64, ARM64 | Wayland and X11, fractional scaling, primary selection and middle-click paste, KDE tray, "Open Terminal Here" from KDE, Cinnamon, XFCE and `xdg-terminal-exec` |
 | iPhone, iPad | TestFlight | Live Activities and Dynamic Island, push notifications, Apple Pencil, share extension, a key row above the keyboard |
-| Android | ARM64, x86-64 (Chromebooks, emulators) | Termux-style extra keys, hardware Ctrl and Alt, Live Updates on Android 16, push notifications |
+| Android | ARM64, x86-64 (Chromebooks, emulators) | Termux-style extra keys, hardware Ctrl and Alt, Live Updates on Android 16, push notifications, two-screen handhelds with speech and game controls, Tailscale built in |
 | Web | WebAssembly, WebGPU | `tern web serve` |
 
 Targets: [`tools/build/package-tern.sh`](tools/build/package-tern.sh); per-platform host details: [`lib/platform/src/lib.rs`](lib/platform/src/lib.rs).
@@ -486,7 +488,7 @@ The accessibility tree is built the way a browser maps HTML and WAI-ARIA, update
 
 - **Web.** The same app boots in a browser through `#[app]`'s `mount`, drawing with WebGPU on a canvas ([`lib/window`](lib/window/src/lib.rs), [`app/tern-web`](app/tern-web/src/lib.rs)). Syntax highlighting runs in bounded animation-frame slices there.
 - **iOS.** A `UIApplicationMain` host with a `CAMetalLayer` view, Apple Pencil (predicted touches, hover, double tap, squeeze), `UITextInput` and a key row above the software keyboard.
-- **Android.** An activity host drawing with Vulkan or OpenGL ES, with IME, haptics, camera, sharing and push ([`lib/platform/src/android`](lib/platform/src/android)).
+- **Android.** An activity host drawing with Vulkan or OpenGL ES, with IME, haptics, camera, sharing, push, game controllers, speech recognition and a second screen as a window of its own ([`lib/platform/src/android`](lib/platform/src/android)).
 - Build recipes: `just tern-ios`, `just tern-android`, `just tern-web` ([`justfile`](justfile)).
 
 ## Written for this project

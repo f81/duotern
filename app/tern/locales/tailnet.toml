@@ -1,0 +1,184 @@
+# Tern catalog — Tailscale: signing in to a tailnet and getting Tern running on a computer in it.
+
+[tailnet.name]
+en = "Tailscale"
+
+[tailnet.sign_in]
+en = "Sign in to Tailscale"
+
+[tailnet.add]
+en = "Add from Tailscale"
+
+[tailnet.another]
+en = "Sign in to another tailnet"
+
+[tailnet.computers]
+en = "{count, plural, one {# computer} other {# computers}}"
+
+[tailnet.sign_out]
+en = "Sign out"
+
+[tailnet.signed_out]
+en = "Signed out of {tailnet}"
+
+# Under a field the lower screen of a two-screen device cannot type into.
+[tailnet.above]
+en = "Type it on the upper screen."
+
+[tailnet.unavailable]
+en = "Tailscale is not part of this build of Tern."
+
+[tailnet.no_folder]
+en = "Tern has no folder to keep a Tailscale sign-in in."
+
+[tailnet.cancel]
+en = "Cancel"
+
+[tailnet.close]
+en = "Close"
+
+[tailnet.back]
+en = "Back"
+
+[tailnet.browser]
+en = "Open browser"
+
+[tailnet.done]
+en = "Done"
+
+[tailnet.retry]
+en = "Try again"
+
+[tailnet.paste]
+en = "Paste a link"
+
+[tailnet.wait.title]
+en = "One moment"
+
+[tailnet.wait.detail]
+en = "Asking Tailscale for a sign-in link."
+
+[tailnet.wait.slow]
+en = "No answer from Tailscale yet. Check this device's internet connection."
+
+[tailnet.signin.detail]
+en = "Scan the code with your phone, or sign in here. This device then joins your tailnet."
+
+[tailnet.signin.browser]
+en = "Sign in here"
+
+# Where the screen shows no code to scan (a phone).
+[tailnet.signin.browse]
+en = "Sign in in your browser. This device then joins your tailnet."
+
+[tailnet.approval.title]
+en = "Waiting for approval"
+
+[tailnet.approval.detail]
+en = "An admin of {tailnet} has to approve this device."
+
+[tailnet.machines.title]
+en = "Your computers"
+
+[tailnet.machines.none]
+en = "No computers yet"
+
+[tailnet.machines.empty]
+en = "Nothing else is on {tailnet}. Install Tailscale on your computer and sign in with {login}."
+
+[tailnet.connected]
+en = "Connected"
+
+# A computer that is not on right now: its system, then the state.
+[tailnet.offline]
+en = "{os} · offline"
+
+[tailnet.account.title]
+en = "Log in to {name} as"
+
+[tailnet.account.hint]
+en = "The account you use on that computer."
+
+[tailnet.account.refused]
+en = "{user} didn't work there."
+
+[tailnet.account.another]
+en = "Another name"
+
+[tailnet.account.field]
+en = "Account name"
+
+[tailnet.login]
+en = "Log in"
+
+[tailnet.password.title]
+en = "Password for {user}"
+
+[tailnet.password.detail]
+en = "On {name}. It is used once and not kept."
+
+[tailnet.password.retry]
+en = "That password didn't work."
+
+[tailnet.password.field]
+en = "Password"
+
+[tailnet.prompt.title]
+en = "{name} asks"
+
+[tailnet.prompt.field]
+en = "Answer"
+
+[tailnet.continue]
+en = "Continue"
+
+# Said under the page's step, which asks the user to open a link a computer
+# sent: only a login to that computer is to be confirmed.
+[tailnet.confirm.check]
+en = "The page has to be about logging in to {name}. If it offers to connect a device, close it."
+
+[tailnet.confirm.title]
+en = "Confirm it's you"
+
+[tailnet.confirm.detail]
+en = "Tailscale asks before it lets you in to {name}. Scan the code with your phone, or confirm here."
+
+[tailnet.confirm.browser]
+en = "Confirm here"
+
+# Where the screen shows no code to scan (a phone).
+[tailnet.confirm.browse]
+en = "Tailscale asks before it lets you in to {name}. Confirm in your browser."
+
+# What a tailnet's row on the Hosts pages says while it is not up.
+[tailnet.row.approval]
+en = "Waiting for approval"
+
+[tailnet.row.renew]
+en = "Sign in again"
+
+[tailnet.row.connecting]
+en = "Connecting"
+
+# What a scenario word says when it has nothing to act on.
+[tailnet.script.no_join]
+en = "No computer is being joined: say `tailnet join NAME` first."
+
+[tailnet.script.no_account]
+en = "No account is staged: say `tailnet on`, `tailnet sign-in` or `tailnet add` first."
+
+[tailnet.script.no_computer]
+en = "No computer called {name} is staged: add it with `tailnet machine` after `tailnet on`."
+
+[tailnet.script.bad_address]
+en = "{ip} is not an address."
+
+# A computer with the name of another, or another member's, says whose it is.
+[tailnet.who]
+en = "{name} ({who})"
+
+[tailnet.row.who]
+en = "{detail} · {who}"
+
+[tailnet.failed.title]
+en = "Can't get in to {name}"

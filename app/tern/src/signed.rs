@@ -34,16 +34,14 @@
 //! of one build fetches its manifest once ([`manifest`]) and downloads each
 //! file checked against it ([`download`]).
 
-use std::{str, sync::LazyLock, time::Duration};
+use std::{cmp::Ordering, str, sync::LazyLock, time::Duration};
 
 use rsa::{RsaPublicKey, pkcs1v15, pkcs8::DecodePublicKey as _, signature::Verifier as _};
+#[cfg(desktop)]
 use sha2::{Digest as _, Sha256};
-use stencil_encoding::{
-	base64::{Engine as _, STANDARD},
-	hex,
-};
-
-use crate::{account, managed::compare_versions};
+use stencil_encoding::base64::{Engine as _, STANDARD};
+#[cfg(desktop)]
+use stencil_encoding::hex;
 
 /// Prefix of every signed message, so a manifest signature can never stand
 /// for another kind of signature.
@@ -93,10 +91,13 @@ c6riTAkyoC9llu8ohDNiAp5oZsvM+cAk/3QK/ZsLUD97AgMBAAE=
 // its product's floor, where no build was signed ([`required`]).
 
 /// omp's signing floor.
+#[cfg(desktop)]
 pub(crate) const OMP_FLOOR: &str = "19.4.11";
 /// ovnfs's signing floor.
+#[cfg(desktop)]
 pub(crate) const OVNFS_FLOOR: &str = "0.13.2";
 /// ABKit's signing floor.
+#[cfg(desktop)]
 pub(crate) const ABKIT_FLOOR: &str = "0.2.10";
 /// Tern's signing floor.
 pub(crate) const TERN_FLOOR: &str = "0.9.51";
@@ -105,6 +106,58 @@ pub(crate) const TERN_FLOOR: &str = "0.9.51";
 /// it is `floor` or newer.
 pub(crate) fn required(version: &str, floor: &str) -> bool {
 	compare_versions(version, floor).is_ge()
+}
+
+/// Orders two versions as semver does (`1.10.0` after `1.9.0`, a release
+/// after its pre-releases, build metadata ignored); parts that aren't
+/// numbers compare as text.
+pub(crate) fn compare_versions(a: &str, b: &str) -> Ordering {
+	/// The version without build metadata, split at its pre-release.
+	fn parts(version: &str) -> (&str, Option<&str>) {
+		let version = version.split_once('+').map_or(version, |(v, _)| v);
+		version
+			.split_once('-')
+			.map_or((version, None), |(core, pre)| (core, Some(pre)))
+	}
+	/// Two dot-separated identifiers: numbers by value and before text.
+	fn identifier(a: &str, b: &str) -> Ordering {
+		match (a.parse::<u64>(), b.parse::<u64>()) {
+			(Ok(a), Ok(b)) => a.cmp(&b),
+			(Ok(_), Err(_)) => Ordering::Less,
+			(Err(_), Ok(_)) => Ordering::Greater,
+			(Err(_), Err(_)) => a.cmp(b),
+		}
+	}
+	let ((core_a, pre_a), (core_b, pre_b)) = (parts(a), parts(b));
+	let (mut xs, mut ys) = (core_a.split('.'), core_b.split('.'));
+	loop {
+		match (xs.next(), ys.next()) {
+			(None, None) => break,
+			(x, y) => match identifier(x.unwrap_or("0"), y.unwrap_or("0")) {
+				Ordering::Equal => {},
+				other => return other,
+			},
+		}
+	}
+	match (pre_a, pre_b) {
+		(None, None) => Ordering::Equal,
+		(None, Some(_)) => Ordering::Greater,
+		(Some(_), None) => Ordering::Less,
+		(Some(a), Some(b)) => {
+			let (mut xs, mut ys) = (a.split('.'), b.split('.'));
+			loop {
+				match (xs.next(), ys.next()) {
+					(None, None) => return Ordering::Equal,
+					(None, Some(_)) => return Ordering::Less,
+					(Some(_), None) => return Ordering::Greater,
+					(Some(x), Some(y)) => match identifier(x, y) {
+						Ordering::Equal => {},
+						other => return other,
+					},
+				}
+			}
+		},
+	}
 }
 
 /// The keys manifests are checked with: [`KEYS`] (and in tests the test
@@ -190,6 +243,7 @@ pub(crate) enum Refusal {
 		target: String,
 	},
 	/// A file downloaded isn't the size or SHA-256 the manifest lists.
+	#[cfg(desktop)]
 	#[error("its {0} isn't the size and SHA-256 its manifest lists")]
 	Mismatch(String),
 }
@@ -241,6 +295,7 @@ pub(crate) struct File {
 	pub(crate) sha256: String,
 }
 
+#[cfg(desktop)]
 impl File {
 	/// Whether `bytes` are this file: its size and SHA-256.
 	///
@@ -315,6 +370,7 @@ pub(crate) fn manifest(base: &str, product: &str, version: &str) -> Result<Manif
 ///
 /// # Errors
 /// The download failing or not being the file listed.
+#[cfg(desktop)]
 pub(crate) fn download(
 	base: &str,
 	product: &str,
@@ -334,7 +390,7 @@ pub(crate) fn download(
 /// GETs `url`, at most `max` bytes.
 fn fetch(url: &str, max: u64) -> Result<Vec<u8>, Refusal> {
 	let fail = |e: &dyn std::fmt::Display| Refusal::Fetch(e.to_string());
-	let mut response = account::http_agent(Some(FETCH_TIMEOUT))
+	let mut response = crate::http::agent(Some(FETCH_TIMEOUT))
 		.get(url)
 		.config()
 		.max_redirects(3)
@@ -480,7 +536,7 @@ impl Manifest {
 						return Err(bad("lists an invalid file"));
 					};
 					let size = size(size_text).filter(|_| {
-						crate::update::is_sha256(sha256) && is_target(target) && is_name(name)
+						crate::builds::is_sha256(sha256) && is_target(target) && is_name(name)
 					});
 					let Some(size) = size else {
 						return Err(bad("lists an invalid file"));
@@ -500,7 +556,7 @@ impl Manifest {
 					let &[digest, target] = values else {
 						return Err(bad("has a malformed tree line"));
 					};
-					if !crate::update::is_sha256(digest) || !is_target(target) {
+					if !crate::builds::is_sha256(digest) || !is_target(target) {
 						return Err(bad("has a malformed tree line"));
 					}
 					if trees.iter().any(|(listed, _)| listed == target) {

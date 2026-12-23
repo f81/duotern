@@ -48,7 +48,10 @@ use super::{
 	reactive::{self, Change, Phase, Reaction},
 	services::Capability,
 };
-use crate::update::{self, Back, Relaunch, Release, Status, Updater};
+use crate::{
+	builds::Release,
+	update::{self, Back, Relaunch, Status, Updater},
+};
 
 /// The window's side of the updater.
 #[derive(Debug, Default)]

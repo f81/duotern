@@ -20,6 +20,10 @@
 //! peers log in with SSH keys. A client asks which network the system
 //! sends a host's packets over ([`Interfaces::toward`]), and a host offers
 //! its address on each ([`Interfaces::addresses`]).
+//!
+//! A tailnet the process joined itself is no interface of the system's: an
+//! [`overlay`] carries its addresses, and `toward` says Tailscale for each
+//! of them without asking the system.
 
 use std::{
 	fmt,
@@ -28,7 +32,7 @@ use std::{
 
 use stencil_i18n::tr;
 
-use crate::tailscale;
+use crate::{overlay, tailscale};
 
 /// The first segments of the IPv6 addresses that mark a `utun` as
 /// Tailscale's.
@@ -147,9 +151,13 @@ impl Interfaces {
 	/// socket connected there (connecting sends nothing) is on it. `None`
 	/// without a route, and for an address the network does not hand out
 	/// even when it carries everything (a Tailscale exit node, the
-	/// Cloudflare One Client tunneling all traffic).
+	/// Cloudflare One Client tunneling all traffic). An address an
+	/// [`overlay`] reaches is Tailscale's, whatever the system's routes say.
 	pub fn toward(&self, dest: SocketAddr) -> Option<Network> {
 		let dest = SocketAddr::new(dest.ip().to_canonical(), dest.port());
+		if overlay::reaching(dest.ip()).is_some() {
+			return Some(Network::Tailscale);
+		}
 		let any = if dest.is_ipv4() {
 			SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0))
 		} else {
@@ -184,6 +192,8 @@ impl Interfaces {
 
 #[cfg(test)]
 mod tests {
+	use std::sync::Arc;
+
 	use super::*;
 
 	fn ip(text: &str) -> IpAddr {
@@ -250,6 +260,50 @@ mod tests {
 		// Without a device IP of its own, a Mesh client still sends there.
 		let shared = Interfaces::of(&[(String::from("CloudflareWARP"), ip("172.16.0.2"))]);
 		assert_eq!(shared.route(ip("172.16.0.2"), ip("100.96.0.7")), Some(Network::Mesh));
+	}
+
+	/// An overlay that reaches a fixed set of addresses and has no sockets.
+	struct Reaches(Vec<IpAddr>);
+
+	impl overlay::Overlay for Reaches {
+		fn reaches(&self, ip: IpAddr) -> overlay::Reach {
+			if self.0.contains(&ip) {
+				overlay::Reach::Yes
+			} else {
+				overlay::Reach::No
+			}
+		}
+
+		fn socket(
+			&self,
+			_: IpAddr,
+			_: overlay::Deliver,
+		) -> std::io::Result<Arc<dyn overlay::OverlaySocket>> {
+			Err(std::io::ErrorKind::Unsupported.into())
+		}
+	}
+
+	#[test]
+	fn an_address_an_overlay_reaches_is_tailscales_only_while_it_is_added() {
+		let interfaces = Interfaces::default();
+		let toward = |addr: &str| interfaces.toward(addr.parse().expect("socket address"));
+		let reached = ["192.0.2.173:8376", "[::ffff:192.0.2.173]:8376", "[2001:db8:7e57:1::9]:8376"];
+		let tailnet: Arc<dyn overlay::Overlay> =
+			Arc::new(Reaches(vec![ip("192.0.2.173"), ip("2001:db8:7e57:1::9")]));
+		for addr in reached {
+			assert_eq!(toward(addr), None, "{addr} before the overlay is added");
+		}
+
+		overlay::add(Arc::clone(&tailnet));
+		for addr in reached {
+			assert_eq!(toward(addr), Some(Network::Tailscale), "{addr} while it is added");
+		}
+		assert_eq!(toward("192.0.2.174:8376"), None, "an address it does not reach");
+
+		overlay::remove(&tailnet);
+		for addr in reached {
+			assert_eq!(toward(addr), None, "{addr} after the overlay is removed");
+		}
 	}
 
 	#[test]

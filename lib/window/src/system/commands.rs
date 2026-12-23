@@ -50,6 +50,20 @@
 //! - `live-activity-answer ID ASK ANSWER`: the user presses the button `ANSWER`
 //!   (`allow-once`, `deny`, …) for question `ASK` on the live surface `ID`,
 //!   shown or not: the system delivers it to an app it launched for it too.
+//! - `speech access ready|unsupported|missing|microphone|recognizer`: what the
+//!   device can do to turn speech into text, or lacks (a recognizer app, the
+//!   app's microphone permission, the recognizer's own):
+//!   [`System::check_speech`](crate::system::System::check_speech) answers it
+//!   from then on.
+//! - `speech listening`, `speech level N` (0 to 100), `speech partial "TEXT"`,
+//!   `speech settled "TEXT" ["ALTERNATIVE"...]`, `speech end
+//!   [network|language|access|"REASON"]`: what the recognizer hears; fails
+//!   while the document does not [listen](crate::system::System::listen).
+//! - `gamepad BUTTON [down|up|repeat]` (`a`, `b`, `x`, `y`, `l1`, `r1`, `l2`,
+//!   `r2`, `l3`, `r3`, `select`, `start`, `up`, `down`, `left`, `right`;
+//!   without the last word, pressed and let go), `gamepad
+//!   left-stick|right-stick X Y` (-1 to 1, `Y` down): a controller; fails when
+//!   the document leaves it to the system.
 //! - `share-finish [SERVICE|cancel]`: the share UI
 //!   ([`System::share`](crate::system::System::share)) closes having shared
 //!   through `SERVICE` (default `cancel`: nothing shared); fails when none is
@@ -58,8 +72,9 @@
 use std::path::PathBuf;
 
 use stencil_platform::{
-	Accelerator, AppPhase, GlobalInput, HapticOutcome, HostError, Permission, PowerEvent,
-	PushService, PushToken,
+	Accelerator, AppPhase, GamepadButton, GamepadEvent, GamepadStick, GlobalInput, HapticOutcome,
+	HostError, Permission, PowerEvent, PushService, PushToken, SpeechAccess, SpeechError,
+	SpeechEvent, Vec2,
 };
 
 use crate::grammar::{Args, CommandSet, Form, Token};
@@ -118,6 +133,18 @@ pub const COMMANDS: CommandSet = CommandSet::new("system", &[
 		crate::i18n::t,
 	),
 	Form::localized("share-finish", "[SERVICE|cancel]", "command.share_finish", crate::i18n::t),
+	Form::localized(
+		"speech",
+		"access NAME | listening | level N | partial TEXT | settled TEXT... | end [REASON]",
+		"command.speech",
+		crate::i18n::t,
+	),
+	Form::localized(
+		"gamepad",
+		"BUTTON [down|up|repeat] | left-stick|right-stick X Y",
+		"command.gamepad",
+		crate::i18n::t,
+	),
 ]);
 
 /// How the `dialog` command answers a dialog.
@@ -228,6 +255,13 @@ pub enum Word {
 	/// `share-finish [SERVICE|cancel]`: the shown share UI closes, shared
 	/// through the service (`None`: canceled).
 	ShareFinish(Option<String>),
+	/// `speech access NAME`: what the device can do to listen, or lacks.
+	SpeechAccess(SpeechAccess),
+	/// `speech listening|level|partial|settled|end`: what the recognizer
+	/// hears.
+	Speech(SpeechEvent),
+	/// `gamepad ...`: what a controller does, in order.
+	Gamepad(Vec<GamepadEvent>),
 }
 
 /// The `power` command's events by name.
@@ -238,6 +272,15 @@ const POWER_EVENTS: [(&str, PowerEvent); 6] = [
 	("lock", PowerEvent::Lock),
 	("unlock", PowerEvent::Unlock),
 	("low-memory", PowerEvent::LowMemory),
+];
+
+/// The `speech access` command's answers by name.
+const SPEECH_ACCESS: [(&str, SpeechAccess); 5] = [
+	("ready", SpeechAccess::Ready),
+	("unsupported", SpeechAccess::Unsupported),
+	("missing", SpeechAccess::NoRecognizer),
+	("microphone", SpeechAccess::Microphone),
+	("recognizer", SpeechAccess::RecognizerMicrophone),
 ];
 
 /// The `app-phase` command's phases by name.
@@ -384,9 +427,73 @@ impl Word {
 					return Err(stencil_i18n::tr!("error.share_finish_arity", count = a.len()));
 				},
 			},
+			"speech" => parse_speech(&a)?,
+			"gamepad" => parse_gamepad(&a)?,
 			head => return Err(stencil_i18n::tr!("error.unknown", head = head)),
 		})
 	}
+}
+
+/// Parses `speech access NAME | listening | level N | partial TEXT | settled
+/// TEXT... | end [REASON]`.
+fn parse_speech(a: &Args<'_>) -> Result<Word, String> {
+	let usage = || stencil_i18n::tr!("error.speech_usage").into_owned();
+	let (verb, rest) = a.args.split_first().ok_or_else(usage)?;
+	let texts = || rest.iter().map(|token| token.text.clone()).collect();
+	Ok(Word::Speech(match (verb.text.as_str(), rest) {
+		("access", [name]) => {
+			let (_, access) = SPEECH_ACCESS
+				.iter()
+				.find(|(known, _)| *known == name.text)
+				.ok_or_else(usage)?;
+			return Ok(Word::SpeechAccess(*access));
+		},
+		("listening", []) => SpeechEvent::Listening,
+		("level", [level]) => {
+			let level = level.text.parse::<u8>().ok().filter(|level| *level <= 100);
+			SpeechEvent::Level(level.ok_or_else(usage)?)
+		},
+		("partial", [text]) => SpeechEvent::Partial(text.text.clone()),
+		("settled", [_, ..]) => SpeechEvent::Settled(texts()),
+		("end", []) => SpeechEvent::Ended(None),
+		("end", [reason]) => SpeechEvent::Ended(Some(match reason.text.as_str() {
+			"network" => SpeechError::Network,
+			"language" => SpeechError::Language,
+			"access" => SpeechError::Access,
+			reason => SpeechError::Failed(reason.to_owned()),
+		})),
+		_ => return Err(usage()),
+	}))
+}
+
+/// Parses `gamepad BUTTON [down|up|repeat] | left-stick|right-stick X Y`.
+fn parse_gamepad(a: &Args<'_>) -> Result<Word, String> {
+	let usage = || stencil_i18n::tr!("error.gamepad_usage").into_owned();
+	let (name, rest) = a.args.split_first().ok_or_else(usage)?;
+	let stick = match name.text.as_str() {
+		"left-stick" => Some(GamepadStick::Left),
+		"right-stick" => Some(GamepadStick::Right),
+		_ => None,
+	};
+	if let Some(stick) = stick {
+		if rest.len() != 2 {
+			return Err(usage());
+		}
+		let at = Vec2::new(a.num(1, "x")? as f32, a.num(2, "y")? as f32);
+		return Ok(Word::Gamepad(vec![GamepadEvent::Stick { stick, at }]));
+	}
+	let button = GamepadButton::from_name(&name.text).ok_or_else(usage)?;
+	let event = |down, repeat| GamepadEvent::Button { button, down, repeat };
+	Ok(Word::Gamepad(match rest {
+		[] => vec![event(true, false), event(false, false)],
+		[state] => vec![match state.text.as_str() {
+			"down" => event(true, false),
+			"repeat" => event(true, true),
+			"up" => event(false, false),
+			_ => return Err(usage()),
+		}],
+		_ => return Err(usage()),
+	}))
 }
 
 /// Parses a haptic response using the same optional leading id as dialogs.
@@ -607,6 +714,56 @@ mod tests {
 			"permission: expected accessibility|input-monitoring, got \"camera\""
 		);
 		assert_eq!(line("permission accessibility yes"), "permission: expected on|off, got \"yes\"");
+	}
+
+	#[test]
+	fn speech_words_read_as_what_a_recognizer_hears() {
+		let heard = |event| Ok(Word::Speech(event));
+		assert_eq!(read("speech access missing"), Ok(Word::SpeechAccess(SpeechAccess::NoRecognizer)));
+		assert_eq!(read("speech level 40"), heard(SpeechEvent::Level(40)));
+		assert_eq!(
+			read("speech partial \"run the tests\""),
+			heard(SpeechEvent::Partial("run the tests".to_owned()))
+		);
+		assert_eq!(
+			read("speech settled \"run the tests\" \"run the test\""),
+			heard(SpeechEvent::Settled(vec!["run the tests".to_owned(), "run the test".to_owned()]))
+		);
+		assert_eq!(read("speech end"), heard(SpeechEvent::Ended(None)));
+		assert_eq!(read("speech end network"), heard(SpeechEvent::Ended(Some(SpeechError::Network))));
+		assert_eq!(
+			read("speech end ERROR_AUDIO"),
+			heard(SpeechEvent::Ended(Some(SpeechError::Failed("ERROR_AUDIO".to_owned()))))
+		);
+		for line in ["speech", "speech access", "speech level 101", "speech settled", "speech hum"] {
+			assert!(read(line).is_err(), "{line}");
+		}
+	}
+
+	#[test]
+	fn a_gamepad_button_without_a_state_is_pressed_and_let_go() {
+		let button = |button, down, repeat| GamepadEvent::Button { button, down, repeat };
+		assert_eq!(
+			read("gamepad a"),
+			Ok(Word::Gamepad(vec![
+				button(GamepadButton::A, true, false),
+				button(GamepadButton::A, false, false),
+			]))
+		);
+		assert_eq!(
+			read("gamepad r2 down"),
+			Ok(Word::Gamepad(vec![button(GamepadButton::R2, true, false)]))
+		);
+		assert_eq!(
+			read("gamepad left-stick 0 -0.5"),
+			Ok(Word::Gamepad(vec![GamepadEvent::Stick {
+				stick: GamepadStick::Left,
+				at:    Vec2::new(0.0, -0.5),
+			}]))
+		);
+		for line in ["gamepad", "gamepad z", "gamepad a held", "gamepad left-stick 1"] {
+			assert!(read(line).is_err(), "{line}");
+		}
 	}
 
 	#[test]

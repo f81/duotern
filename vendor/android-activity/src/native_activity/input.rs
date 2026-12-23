@@ -528,6 +528,15 @@ impl KeyEvent<'_> {
         keycode.into()
     }
 
+    // stencil patch: GameActivity's KeyEvent has its flags; this one lacked them.
+    /// Flags associated with this [`KeyEvent`].
+    ///
+    /// See [the NDK docs](https://developer.android.com/ndk/reference/group/input#akeyevent_getflags)
+    #[inline]
+    pub fn flags(&self) -> crate::input::KeyEventFlags {
+        self.ndk_event.flags().into()
+    }
+
     /// Returns the number of repeats of a key.
     ///
     /// See [the NDK

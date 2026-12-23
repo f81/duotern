@@ -38802,6 +38802,24 @@ vi = "Chia sẻ phiên"
 zh-Hans = "共享会话"
 zh-Hant = "共享工作階段"
 
+[prefs.hosts.tailscale_devices]
+en = "Let my Tailscale devices in"
+
+[prefs.hosts.tailscale_devices_detail]
+en = "Devices with the same Tailscale account as this computer connect without a pairing link"
+
+[prefs.hosts.tailscale_sign_in]
+en = "Sign in"
+
+[prefs.hosts.tailscale_sign_in_detail]
+en = "Pick a computer on your tailnet and Tern sets itself up there"
+
+[prefs.hosts.tailscale_add]
+en = "Add a computer"
+
+[prefs.hosts.tailscale_choose]
+en = "Choose"
+
 [prefs.hosts.connected]
 en = "Connected"
 ar = "متصل"

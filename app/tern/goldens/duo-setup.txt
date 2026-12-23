@@ -1,0 +1,25 @@
+# What the pad says while talking can't work yet, and with no agent open.
+duo on
+size 833 468 2.30625
+speech access missing
+ready
+target lower
+size 640 480 2
+wait 400
+shot duo-setup-empty
+target main
+shot duo-setup-empty-upper
+surface-play "goldens/fixtures/park-docs.jsonl"
+wait 400
+target lower
+shot duo-setup-missing
+target main
+speech access microphone
+wait 300
+target lower
+shot duo-setup-microphone
+target main
+speech access recognizer
+wait 300
+target lower
+shot duo-setup-recognizer

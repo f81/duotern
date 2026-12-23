@@ -700,10 +700,28 @@ tern-ios-sim *args:
     tools/ios/run-sim.sh {{ args }}
 
 # ---------------------------------------------------------------------------
+# Tailnet
+# ---------------------------------------------------------------------------
+
+# Build the tailnet library (lib/tailnet/go: Tailscale's tsnet as a C shared library) for this machine into target/tailnet/host and print its path. Needs Go; STENCIL_TAILNET_LIB points stencil-tailnet at it.
+[group('tailnet')]
+tailnet-lib:
+    tools/tailnet/build.sh host target/tailnet/host
+
+# Vet and test lib/tailnet/go, then build the host library and run stencil-tailnet's ignored integration tests against it.
+[group('tailnet')]
+tailnet-test:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    (cd lib/tailnet/go && go vet ./... && go test ./...)
+    lib=$(tools/tailnet/build.sh host target/tailnet/host)
+    STENCIL_TAILNET_LIB=$PWD/$lib cargo test --locked -p stencil-tailnet --test it -- --ignored
+
+# ---------------------------------------------------------------------------
 # Android
 # ---------------------------------------------------------------------------
 
-# Build target/android/Tern.apk (arm64; debug-signed unless TERN_ANDROID_KEYSTORE is set), e.g. `just tern-android --release`.
+# Build target/android/Tern.apk (arm64; debug-signed unless TERN_ANDROID_KEYSTORE is set; needs the NDK and Go), e.g. `just tern-android --release`.
 [group('android')]
 tern-android *args:
     tools/android/build.sh {{ args }}

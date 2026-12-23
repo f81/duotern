@@ -1,14 +1,21 @@
 # Third-party components (Android)
 
 Besides Tern's Rust library (`lib/arm64-v8a/libtern.so` or `lib/x86_64/libtern.so`, whose crates THIRD-PARTY-NOTICES.txt lists
-from Cargo.lock) and Stencil's own Java (`lib/platform/src/android/java*`), `build.sh` puts these
-into the APK, unchanged but for D8 compiling the Java classes into `classes.dex`:
+from Cargo.lock), Stencil's own Java (`lib/platform/src/android/java*`) and Stencil's own Go code
+(`lib/tailnet/go`, in `libstencil_tailnet.so` below), `build.sh` puts these into the APK, unchanged but
+for D8 compiling the Java classes into `classes.dex`:
 
 | Component | What | License | Notice |
 | --- | --- | --- | --- |
 | `libc++_shared.so` | LLVM's libc++ and libc++abi as Android NDK 27.1.12297006 builds them | Apache-2.0 WITH LLVM-exception (and the legacy University of Illinois/NCSA license) | [`libcxx-LICENSE.TXT`](licenses/libcxx-LICENSE.TXT), [`libcxxabi-LICENSE.TXT`](licenses/libcxxabi-LICENSE.TXT) |
+| `libstencil_tailnet.so` (`lib/arm64-v8a` or `lib/x86_64`) | The Go library `tools/tailnet/build.sh` builds from `lib/tailnet/go`: Tailscale's `tsnet` (`tailscale.com` v1.106.8) with the Go modules it imports and Go's standard library and runtime, linked into one shared object | BSD-3-Clause (Tailscale; Go's standard library and runtime); each module's own, as its repository states | [`go-modules.txt`](licenses/go-modules.txt) |
 | rustls-platform-verifier 0.2.0 (AAR) | The Android half of the `rustls-platform-verifier-android` crate (same project and release, listed with the Rust crates) | MIT OR Apache-2.0 | the crate's, in the Rust section |
 | kotlin-stdlib 2.2.10 | The Kotlin standard library the verifier runs on | Apache-2.0, © 2010-2024 JetBrains s.r.o. and Kotlin Programming Language contributors; parts derived from GWT and Guava (Apache-2.0), ThreeTen backport (BSD-3-Clause) and Boost (BSL-1.0) | [`kotlin-COPYRIGHT.txt`](licenses/kotlin-COPYRIGHT.txt), [`kotlin-NOTICE.txt`](licenses/kotlin-NOTICE.txt), [`Apache-2.0.txt`](licenses/Apache-2.0.txt), [`kotlin-threetenbp_license.txt`](licenses/kotlin-threetenbp_license.txt), [`kotlin-boost_LICENSE.txt`](licenses/kotlin-boost_LICENSE.txt) |
+
+[`go-modules.txt`](licenses/go-modules.txt) lists every Go module the library links, with its version and
+its license files from the module cache, a text several modules share once. `tools/tailnet/notices.py`
+writes it (`uv run tools/tailnet/notices.py` when `lib/tailnet/go/go.mod` or `tools/tailnet/omit.txt`
+change; `--check` fails when it is out of date) and refreshes its copy in THIRD-PARTY-NOTICES.txt.
 
 The libc++ texts are `libcxx/LICENSE.TXT` and `libcxxabi/LICENSE.TXT` of
 [llvm-project](https://github.com/llvm/llvm-project) at `llvmorg-18.1.0`

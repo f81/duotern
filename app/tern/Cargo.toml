@@ -153,6 +153,11 @@ noq.workspace = true
 rustls.workspace = true
 stencil-net.workspace = true
 stencil-sshkey.workspace = true
+# Tern in the user's tailnet: the embedded node the app signs in with
+# (`tailnet`).
+stencil-tailnet.workspace = true
+# Pairing links and sign-in links as QR codes (`view::qr`).
+qrcodegen.workspace = true
 tokio.workspace = true
 # Remote links: what a host sends a client, compressed (`remote::proto`).
 zstd.workspace = true
@@ -163,6 +168,8 @@ xxhash-rust.workspace = true
 ureq.workspace = true
 # ureq agents whose name lookups start their threads there (`stencil_thread::ureq`).
 stencil-thread = { workspace = true, features = ["ureq"] }
+# Signed build manifests (`signed`): RSA signatures by Stencil's release key.
+rsa.workspace = true
 
 # Desktop windows only.
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))'.dependencies]
@@ -176,12 +183,8 @@ opusic-sys = { workspace = true, features = ["no-simd"] }
 # The serving side of the transport: host key files, policies, publishing.
 stencil-net = { workspace = true, features = ["server"] }
 toml.workspace = true
-# "Connect from mobile": the pairing link as a QR code.
-qrcodegen.workspace = true
 # Updates made from the build installed and a patch (`update::tree`).
 stencil-hpatch.workspace = true
-# Signed build manifests (`signed`): RSA signatures by Stencil's release key.
-rsa.workspace = true
 stencil-acp.workspace = true
 tern-acpchat.workspace = true
 # `tern ask`: a `?` line at the prompt, answered by omp in the pane.

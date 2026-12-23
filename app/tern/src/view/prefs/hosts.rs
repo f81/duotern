@@ -1,5 +1,7 @@
 //! Hosts: whether this machine's sessions may be shared
-//! ([`crate::settings::Settings::share_sessions`]), which machine remote
+//! ([`crate::settings::Settings::share_sessions`]) and, while they are,
+//! whether the user's own Tailscale devices connect without a pairing link
+//! ([`crate::settings::Settings::tailscale_devices`]), which machine remote
 //! panes' browser blocks reach at `localhost`
 //! ([`crate::settings::Settings::remote_localhost`]), this Mac and the remote
 //! hosts whose sessions join the window (connection, who acts there, rename /
@@ -7,7 +9,9 @@
 //! [`crate::view::hosts::update`]), saved hosts not connected now (rename /
 //! connect / forget), each remote host's notices (quiet or not) and whether
 //! this machine shares it with the devices that connect here, the hosts
-//! other hosts' machines share (connect), the host keys Tern pinned (trust
+//! other hosts' machines share (connect), the tailnets signed in to with
+//! Sign in to Tailscale ([`crate::view::tailnet`]; where the build has the
+//! library), the host keys Tern pinned (trust
 //! on first use,
 //! `stencil_net::pins::KnownHosts`), each forgettable, and Send to cloud's
 //! preferences ([`crate::settings::cloud`]; the self-hosted API key goes to
@@ -16,16 +20,22 @@
 #[cfg(native)]
 use std::path::PathBuf;
 
+#[cfg(desktop)]
+use stencil_kit::SwitchAction;
 use stencil_kit::prefs::{self as kit, actions, section};
 #[cfg(cloud)]
 use stencil_kit::prefs::{Steps, row, stepper, text};
 #[cfg(native)]
 use stencil_kit::prefs::{segmented, switch};
+#[cfg(native)]
+use stencil_tailnet::State;
 use stencil_ui::{Document, NodeId, Tag, ui};
 #[cfg(cloud)]
 use stencil_ui::{Event, Key};
 use tern_icons::Icon;
 
+#[cfg(desktop)]
+use super::At;
 use super::{HostSnapshot, TernPrefsModel};
 #[cfg(desktop)]
 use crate::settings::cloud::{CloudSettings, SelfHosted};
@@ -66,7 +76,7 @@ pub fn build(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) 
 	#[cfg(desktop)]
 	{
 		let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.hosts.sharing"));
-		switch(
+		let share = switch(
 			doc,
 			prefs,
 			model,
@@ -90,6 +100,17 @@ pub fn build(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) 
 			|s| s.share_sessions,
 			|s, v| s.share_sessions = v,
 		);
+		let devices = switch(
+			doc,
+			prefs,
+			model,
+			sec,
+			&stencil_i18n::tr!("prefs.hosts.tailscale_devices"),
+			&stencil_i18n::tr!("prefs.hosts.tailscale_devices_detail"),
+			|s| s.tailscale_devices,
+			|s, v| s.tailscale_devices = v,
+		);
+		tailscale_devices_follow_sharing(doc, model, share, devices);
 	}
 	let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.hosts.connected"));
 	let list = doc.create(Tag::Div);
@@ -111,6 +132,7 @@ pub fn build(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) 
 	#[cfg(native)]
 	{
 		shared(doc, prefs, model);
+		tailscale(doc, prefs, model);
 		let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.hosts.browser_blocks"));
 		let this_machine = crate::session::hosts::this_machine_label();
 		segmented(
@@ -156,6 +178,45 @@ pub fn build(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) 
 	known(doc, prefs, model);
 	#[cfg(cloud)]
 	cloud(doc, prefs, model);
+}
+
+/// Dims the Let my Tailscale devices in switch (`devices`, a [`switch`]
+/// row's control slot) while Share sessions (`share`, likewise) is off:
+/// there is no service to let them in to. The two follow each other as
+/// Share sessions flips, and the page shows the setting of the machine it
+/// edits (the remote host's, in a remote tab).
+#[cfg(desktop)]
+fn tailscale_devices_follow_sharing(
+	doc: &mut Document,
+	model: &mut TernPrefsModel,
+	share: NodeId,
+	devices: NodeId,
+) {
+	let control = |doc: &Document, slot: NodeId| {
+		doc.query_all_in(slot, "[role=switch]")
+			.ok()
+			.and_then(|found| found.first().copied())
+	};
+	let (Some(share), Some(devices)) = (control(doc, share), control(doc, devices)) else {
+		return;
+	};
+	let dim = move |doc: &mut Document, off: bool| {
+		if off {
+			doc.set_attr(devices, "disabled", "true");
+		} else {
+			doc.remove_attr(devices, "disabled");
+		}
+	};
+	let at = if model.remote_host.is_some() {
+		At::Host
+	} else {
+		At::Client
+	};
+	dim(doc, !super::remote::settings(model, at).share_sessions);
+	doc.on_action::<SwitchAction>(share, move |doc, &SwitchAction::Changed(on)| {
+		dim(doc, !on);
+		false
+	});
 }
 
 /// One connected (or connecting) host's row.
@@ -387,6 +448,91 @@ fn shared(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel) {
 			}}><i:server/>{stencil_i18n::tr!("prefs.hosts.connect")}</button>
 		);
 	}
+}
+
+/// The Tailscale section, where the build has the library: one row a tailnet
+/// signed in to (its login, then its name and how many computers it lists, or
+/// what it needs: the words the phone's Hosts page says too) with Sign out,
+/// and Sign in once its login ran out; then Add a computer while one is up,
+/// and Sign in to Tailscale, or to another tailnet. It is the one place
+/// reachable on a phone, a tablet and the two-screen handheld alike. What
+/// opens the flow closes Settings first, so it shows on whichever screen the
+/// device draws it on (the handheld's pads too).
+#[cfg(native)]
+fn tailscale(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel) {
+	let Some(tailnets) = &model.tailnets else {
+		return;
+	};
+	let sec = section(doc, prefs, &stencil_i18n::tr!("tailnet.name"));
+	if !tailnets.is_empty() {
+		let list = doc.create(Tag::Div);
+		doc.append(sec, list);
+		ui!(patch doc, list => <div class="pf-list tn-ph-list"/>);
+		for row in tailnets {
+			let id = row.id;
+			let mut acts = NodeId::default();
+			let ph = doc.create(Tag::Div);
+			doc.append(list, ph);
+			ui!(patch doc, ph =>
+				<div class="tn-ph">
+					<span class={format!("tn-hdot {}", row.dot)} aria-hidden="true"/>
+					<div class="tn-ph-who">
+						<div class="t"><span class="nm">{row.title.clone()}</span></div>
+						<div class="s" title={row.line.clone()}>{row.line.clone()}</div>
+					</div>
+					<div ref={&mut acts} class="tn-ph-acts"/>
+				</div>
+			);
+			if row.state == State::SignIn {
+				let btn = doc.create(Tag::Button);
+				doc.append(acts, btn);
+				ui!(patch doc, btn =>
+					<button class="btn sm"
+						on:click={move |doc: &mut Document, _| crate::view::defer(doc, move |app| {
+							super::close(app);
+							crate::view::tailnet::open_at(app, id);
+						})}><i:globe/>{stencil_i18n::tr!("prefs.hosts.tailscale_sign_in")}</button>
+				);
+			}
+			let btn = doc.create(Tag::Button);
+			doc.append(acts, btn);
+			ui!(patch doc, btn =>
+				<button class="btn sm"
+					on:click={move |doc: &mut Document, _| crate::view::defer(doc, move |app| {
+						crate::view::tailnet::sheet::sign_out(app, id);
+						super::refresh(app);
+					})}><i:x/>{stencil_i18n::tr!("tailnet.sign_out")}</button>
+			);
+		}
+	}
+	// What picking a computer does, said once: on the row that leads there.
+	let up = tailnets.iter().any(|row| row.state == State::Running);
+	let picking = stencil_i18n::tr!("prefs.hosts.tailscale_sign_in_detail");
+	if up {
+		let ctl = actions(doc, prefs, sec, &stencil_i18n::tr!("prefs.hosts.tailscale_add"), &picking);
+		let btn = doc.create(Tag::Button);
+		doc.append(ctl, btn);
+		ui!(patch doc, btn =>
+			<button class="btn sm" on:click={|doc: &mut Document, _| crate::view::defer(doc, |app| {
+				super::close(app);
+				crate::view::tailnet::open(app);
+			})}><i:laptop/>{stencil_i18n::tr!("prefs.hosts.tailscale_choose")}</button>
+		);
+	}
+	let label = if tailnets.is_empty() {
+		stencil_i18n::tr!("tailnet.sign_in")
+	} else {
+		stencil_i18n::tr!("tailnet.another")
+	};
+	let ctl = actions(doc, prefs, sec, &label, if up { "" } else { &picking });
+	let btn = doc.create(Tag::Button);
+	doc.append(ctl, btn);
+	ui!(patch doc, btn =>
+		<button class="btn sm" on:click={|doc: &mut Document, _| crate::view::defer(doc, |app| {
+			super::close(app);
+			crate::view::tailnet::press(app, crate::view::tailnet::Does::SignIn, None);
+		})}><i:globe/>{stencil_i18n::tr!("prefs.hosts.tailscale_sign_in")}</button>
+	);
 }
 
 /// A remote host's Trust key / Retry and Disconnect buttons.

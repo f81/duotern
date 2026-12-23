@@ -14,26 +14,32 @@ use std::{
 use android_activity::{AndroidAppWaker, WindowManagerFlags};
 use jni::{jni_sig, jni_str, objects::JValue};
 
-use super::{State, haptics, ime::on_ui_thread, now};
+use super::{State, haptics, ime::on_ui_thread, now, second};
 #[cfg(feature = "share")]
 use crate::ShareData;
 #[cfg(feature = "tray")]
 use crate::Tray;
 use crate::{
-	Accelerator, Backdrop, ClipboardData, Contents, Cursor, DVec2, DialogId, DialogResult, Display,
-	DropOp, Event, HapticCapability, HapticFeedback, HapticOutcome, HostError, KeepAwake, Menu,
-	MessageBox, OpenDialog, Pick, PickSource, Progress, Rect, SaveDialog, Size, TextFieldFrame,
-	TextInput, Vec2,
+	Accelerator, App, Backdrop, ClipboardData, Contents, Cursor, DVec2, DialogId, DialogResult,
+	Display, DropOp, Event, HapticCapability, HapticFeedback, HapticOutcome, HostError, KeepAwake,
+	Menu, MessageBox, OpenDialog, Pick, PickSource, Progress, Rect, SaveDialog, Size,
+	TextFieldFrame, TextInput, Vec2, WindowOptions,
 	menu::{self, Target},
 };
+#[cfg(feature = "speech")]
+use crate::{Listen, SpeechAccess};
 #[cfg(feature = "notifications")]
 use crate::{LiveActivity, LiveActivityEnd, LiveActivityError, Notification, PushKey};
 #[cfg(feature = "webview")]
 use crate::{WebNav, WebViewId};
 
-/// Handle passed to every [`App`](crate::App) callback: the activity's
-/// window and host services (frame scheduling, text input and the software
-/// keyboard, menus' accelerators, system state).
+/// Handle passed to every [`App`](crate::App) callback: the app's window and
+/// host services (frame scheduling, text input and the software keyboard,
+/// menus' accelerators, system state).
+///
+/// The window is the activity's, or the one on the device's other screen
+/// ([`Self::open_window`]), which never takes the keyboard: text input, the
+/// edit menu and the loupe are the activity's alone.
 ///
 /// Main-thread only (it is only ever handed out on the thread
 /// [`run`](crate::run) runs on).
@@ -145,10 +151,7 @@ impl Host {
 		if self.state.frame_gate.set_limit(hz)
 			&& let Some(window) = self.state.window.borrow().as_ref()
 		{
-			self
-				.state
-				.frames
-				.configure(&self.state.activity, window, self.state.frame_gate.limit());
+			self.state.vote_rate(window);
 		}
 	}
 
@@ -224,12 +227,14 @@ impl Host {
 	/// ([`TextInput::secret`]) a password keyboard. Focus moving or the
 	/// field's text or selection changing closes the edit menu.
 	pub fn set_text_input(&mut self, input: Option<&TextInput>) {
-		let edited = self.state.ime.set_field(
+		let Some(services) = &self.state.services else {
+			return;
+		};
+		let edited = services.ime.set_field(
 			input.and_then(|input| input.field.as_ref()),
 			input.is_some_and(|input| input.autocorrect),
 		);
-		self
-			.state
+		services
 			.ime
 			.set_secret(input.is_some_and(|input| input.secret));
 		let element = input.map(|input| input.element);
@@ -238,7 +243,7 @@ impl Host {
 			self.state.touched.set(false);
 		}
 		self.state.sync_keyboard(false);
-		self.state.ime.push_field(&self.state.activity);
+		services.ime.push_field(&self.state.activity);
 		if edited || was != element {
 			self.state.hide_edit_menu();
 		}
@@ -267,6 +272,9 @@ impl Host {
 	/// as does a change of focus or of the field's text or selection
 	/// ([`Self::set_text_input`]).
 	pub fn show_edit_menu(&mut self, menu: &crate::EditMenu) {
+		if self.state.services.is_none() {
+			return;
+		}
 		if !(menu.cut || menu.copy || menu.paste || menu.select_all) {
 			self.state.hide_edit_menu();
 			return;
@@ -295,6 +303,9 @@ impl Host {
 	/// selection handle does, or (`None`) stops: the system `Magnifier`,
 	/// best effort (a window it cannot copy from shows none).
 	pub fn show_loupe(&mut self, at: Option<crate::Vec2>) {
+		if self.state.services.is_none() {
+			return;
+		}
 		let (shown, at) = match at {
 			Some(at) => (true, self.state.window_px(at.x, at.y)),
 			None => (false, crate::Vec2::ZERO),
@@ -320,7 +331,9 @@ impl Host {
 	/// takes raw keys; a field the keyboard reads keeps its connection.
 	/// A change starts a new connection, so the keyboard reads it.
 	pub fn set_ime(&mut self, on: bool) {
-		if self.state.ime.set_raw(!on) {
+		if let Some(services) = &self.state.services
+			&& services.ime.set_raw(!on)
+		{
 			self.state.sync_keyboard(false);
 		}
 	}
@@ -329,12 +342,112 @@ impl Host {
 	/// app committed it itself. The input connection starts again, the old
 	/// one's composition going nowhere.
 	pub fn end_composition(&mut self) {
-		self.state.ime.restart();
-		self.state.sync_keyboard(false);
+		if let Some(services) = &self.state.services {
+			services.ime.restart();
+			self.state.sync_keyboard(false);
+		}
+	}
+
+	/// Hides the activity's status and navigation bars until the user swipes
+	/// from the screen's edge for a look, or shows them again; the visible
+	/// content grows or shrinks to match. No-op in the window on the other
+	/// screen, which never shows that screen's.
+	pub fn show_system_bars(&mut self, shown: bool) {
+		if self.state.services.is_none() {
+			return;
+		}
+		on_ui_thread(&self.state.activity, "show the system bars", move |env, activity| {
+			env.call_method(activity, jni_str!("showSystemBars"), jni_sig!("(Z)V"), &[JValue::Bool(
+				shown,
+			)])?;
+			Ok(())
+		});
+	}
+
+	/// The device's other built-in screen (a handheld with two), by its size
+	/// and scale, which [`Self::open_window`] shows a window on: `None` when
+	/// it has none or cannot say yet, and never a connected monitor.
+	/// [`Event::DisplaysChanged`](crate::Event::DisplaysChanged) follows a
+	/// change.
+	pub fn second_screen(&self) -> Option<Display> {
+		let services = self.state.services.as_ref()?;
+		services.second.screen.get().map(|screen| {
+			let scale = f64::from(screen.dpi) / 160.0;
+			let [width, height] = screen.size.map(|side| (f64::from(side) / scale) as f32);
+			// Below the main one, as handhelds stack them.
+			let frame = Rect::new(0.0, self.size().h, width, height);
+			Display { frame, work_area: frame, scale, primary: false }
+		})
+	}
+
+	/// Opens a window filling the device's other screen
+	/// ([`Self::second_screen`]), driven by its own `app` on this thread, and
+	/// closes one already open there. `app` is attached once the system gave
+	/// the window a surface; while the activity is off screen, or there is
+	/// no such screen, it waits without one.
+	///
+	/// The window takes touches but never the keyboard: keys and controllers
+	/// stay with the activity's window. Opened from that other window, it is
+	/// closed at once.
+	pub fn open_window(&mut self, _options: WindowOptions, app: impl App) -> Window {
+		let state = Rc::new(State::new(self.state.activity.clone(), None));
+		state.dark.set(self.state.dark.get());
+		state.focused.set(self.state.focused.get());
+		if let Some(services) = &self.state.services {
+			if let Some(screen) = services.second.screen.get() {
+				state.on_screen(screen);
+			}
+			services
+				.second
+				.opening
+				.replace(Some(second::Opening { state: Rc::clone(&state), app: Box::new(app) }));
+			// The loop takes the window over after this callback.
+			self.proxy().wake();
+		} else {
+			state.open.set(false);
+		}
+		Window { state }
+	}
+
+	/// Whether the device can listen to speech, or what is missing for it.
+	/// The user may change it in the system's settings: ask again when the
+	/// app comes back.
+	#[cfg(feature = "speech")]
+	pub fn speech_access(&self) -> SpeechAccess {
+		super::speech::access()
+	}
+
+	/// Asks the user for what [`Self::speech_access`] says is missing: the
+	/// microphone permission, a recognizer from the app store, or the
+	/// recognizer's own microphone permission in its settings.
+	#[cfg(feature = "speech")]
+	pub fn request_speech(&mut self) {
+		super::speech::request(&self.state.activity);
+	}
+
+	/// Listens for speech until [`Self::stop_listening`], on through pauses:
+	/// [`Event::Speech`](crate::Event::Speech) in the activity's window
+	/// hears it. Listening already, it starts over, and what was not settled
+	/// is dropped.
+	#[cfg(feature = "speech")]
+	pub fn listen(&mut self, listen: &Listen) {
+		super::speech::listen(&self.state.activity, listen);
+	}
+
+	/// Stops listening: with `keep` the words said so far still settle
+	/// first, without it they are dropped.
+	/// [`SpeechEvent::Ended`](crate::SpeechEvent::Ended) follows. No-op when
+	/// not listening.
+	#[cfg(feature = "speech")]
+	pub fn stop_listening(&mut self, keep: bool) {
+		super::speech::stop(&self.state.activity, keep);
 	}
 
 	/// Keeps system-bar icons legible over the document's background.
 	pub fn set_background(&mut self, color: stencil_color::Rgba) {
+		if self.state.services.is_none() {
+			return;
+		}
 		let [r, g, b, _] = color.0;
 		// Match iOS's status-bar contrast convention.
 		let light = 0.2126 * r + 0.7152 * g + 0.0722 * b >= 0.5;
@@ -848,8 +961,13 @@ impl Host {
 	/// No-op: the system ends the activity.
 	pub const fn quit(&mut self) {}
 
-	/// No-op: the activity's one window is the system's to close.
-	pub const fn close(&mut self) {}
+	/// Closes the window on the other screen; no-op in the activity's, which
+	/// is the system's to close.
+	pub fn close(&mut self) {
+		if self.state.services.is_none() {
+			self.state.open.set(false);
+		}
+	}
 
 	/// No-op: launchers badge apps from their notifications.
 	pub const fn set_badge(&mut self, _text: Option<&str>) {}
@@ -901,11 +1019,13 @@ impl Host {
 	}
 
 	/// The window's display: the window's bounds as its frame and work area,
-	/// and its scale.
+	/// and its scale; then the device's other screen
+	/// ([`Self::second_screen`]).
 	pub fn displays(&self) -> Vec<Display> {
 		let size = self.state.size.get();
 		let frame = Rect::from_origin_size(Vec2::ZERO, size.as_size());
-		vec![Display { frame, work_area: frame, scale: self.state.scale.get(), primary: true }]
+		let own = Display { frame, work_area: frame, scale: self.state.scale.get(), primary: true };
+		std::iter::once(own).chain(self.second_screen()).collect()
 	}
 
 	/// Where the mouse is while over the window; `None` for touches.
@@ -1072,6 +1192,52 @@ impl Host {
 	/// two-finger swipe (see the iOS host's).
 	pub fn set_raw_touches(&mut self, raw: bool) {
 		self.state.fingers.borrow_mut().set_raw(raw);
+	}
+}
+
+/// The window on the device's other screen ([`Host::open_window`]). Dropping
+/// it closes the window. Main-thread only.
+pub struct Window {
+	/// What the window's [`Host`] and the loop share.
+	state: Rc<State>,
+}
+
+impl Window {
+	/// Whether the window is still open: closed, or replaced by another
+	/// there, it is not; without a screen to show on it stays open.
+	pub fn is_open(&self) -> bool {
+		self.state.open.get()
+	}
+
+	/// Closes the window, after the running callback.
+	pub fn request_close(&self) {
+		if self.state.open.replace(false) {
+			// The loop lets go of it on its next turn.
+			self.state.activity.create_waker().wake();
+		}
+	}
+
+	/// No-op: the window shows whenever its screen does.
+	pub const fn show(&self, _activate: bool) {}
+
+	/// Requests a [`frame`](crate::App::frame) at the next display refresh.
+	pub fn request_frame(&self) {
+		self.state.frame.set(true);
+	}
+
+	/// A handle other threads use to wake the window's app on the main
+	/// thread ([`App::wake`](crate::App::wake)).
+	pub fn proxy(&self) -> Proxy {
+		Proxy {
+			waker:  self.state.activity.create_waker(),
+			queued: Arc::clone(&self.state.wake_queued),
+		}
+	}
+}
+
+impl Drop for Window {
+	fn drop(&mut self) {
+		self.request_close();
 	}
 }
 

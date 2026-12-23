@@ -4093,6 +4093,9 @@ vi = "chính sách chế độ người dùng tích hợp (mọi khóa trong {fi
 zh-Hans = "内置用户模式策略（允许使用您自己的 {file} 中的任意密钥）"
 zh-Hant = "內建使用者模式原則（允許使用你自己的 {file} 中的任意金鑰）"
 
+[policy.own_devices]
+en = "the built-in user-mode policy (any key in your own {file}, and your devices signed in to Tailscale as {login})"
+
 [policy.rules]
 en = "{count} {directive} rules"
 ar = "عدد قواعد {directive}: {count}"
@@ -5937,6 +5940,9 @@ ur = "tailscale نصب نہیں ہے (نہ LocalAPI دستیاب ہے، نہ CLI
 vi = "tailscale chưa được cài đặt (không có LocalAPI, không có CLI)"
 zh-Hans = "未安装 tailscale（无 LocalAPI，也无 CLI）"
 zh-Hant = "未安裝 tailscale（無 LocalAPI，也無 CLI）"
+
+[tailscale.not_running]
+en = "Tailscale is not running"
 
 [tailscale.timeout]
 en = "tailscale timed out"

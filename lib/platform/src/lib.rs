@@ -229,7 +229,8 @@
 //! `webview` (web views), `webview-drive` (driving their pages), `camera`,
 //! `secrets`, `spelling`, `share`, `notifications`, `audio` (streaming sound
 //! out and recording what the computer plays, [`audio`]), `sound` (the app's
-//! sounds, `Host::play_sound`, through `audio` on every host), `global-input`
+//! sounds, `Host::play_sound`, through `audio` on every host), `speech`
+//! (speech to text by the system's recognizer, `Host::listen`), `global-input`
 //! (the global input monitor), `associations` (registering file types and
 //! URL schemes), `tray` (tray icons and the Dock menu) and `locale` (preferred
 //! languages and regional formats).
@@ -292,6 +293,7 @@ mod webkit_encoding;
 mod dl;
 #[cfg(target_os = "ios")]
 mod drawables;
+mod gamepad;
 #[cfg(feature = "global-input")]
 mod global_input;
 mod helper;
@@ -365,6 +367,8 @@ mod window_commands;
 pub mod software_gl;
 #[cfg(feature = "sound")]
 mod sound;
+#[cfg(feature = "speech")]
+mod speech;
 #[cfg(feature = "spelling")]
 pub mod spelling;
 mod system;
@@ -411,7 +415,7 @@ pub use agent::{
 #[cfg(windows)]
 pub use agent::{login_command, register_login_command, unregister_login_command};
 #[cfg(target_os = "android")]
-pub use android::{Host, Proxy};
+pub use android::{Host, Proxy, Window};
 #[cfg(all(feature = "associations", target_os = "linux"))]
 pub use associations::is_current as associations_current;
 #[cfg(all(feature = "associations", windows))]
@@ -430,6 +434,7 @@ pub use dialog::{
 	Contents, DialogId, DialogResponse, DialogResult, FileFilter, MessageBox, MessageKind,
 	OpenDialog, Pick, PickSource, SaveDialog,
 };
+pub use gamepad::{GamepadButton, GamepadEvent, GamepadStick};
 #[cfg(feature = "global-input")]
 pub use global_input::GlobalInput;
 pub use helper::{app_program, helper_program};
@@ -463,6 +468,8 @@ pub use power::saving_power;
 pub use share::{ShareData, ShareMenu};
 #[cfg(feature = "sound")]
 pub use sound::Sound;
+#[cfg(feature = "speech")]
+pub use speech::{Listen, SpeechAccess, SpeechError, SpeechEvent};
 pub use stencil_input::{
 	Blob, Clipboard, ClipboardData, Code, Cursor, CursorId, CursorImage, DragData, DragKinds,
 	DragOps, DropOp, EditCommand, Image, Key, Keymap, Modifiers, PencilAction, PencilGesture,
@@ -501,7 +508,8 @@ pub use webview::{
 pub use win::{Host, Proxy, Window};
 
 /// Configuration of a window: the first one, opened by [`run`], and on
-/// macOS, Linux and Windows the ones opened through `Host::open_window`.
+/// macOS, Linux and Windows the ones opened through `Host::open_window`
+/// (Android's fills the device's second screen and takes no options).
 ///
 /// On the web only `background` applies: the page lays out the canvas. On
 /// Windows `titlebar_height`, `traffic_lights_x` and `resizable` do not

@@ -38,7 +38,7 @@
 //! and its state. The pile's card under the pointer turns over, and the
 //! hand's cards turn to their faces as they are dealt ([`turn`]).
 
-mod digest;
+pub(super) mod digest;
 mod face;
 mod hand;
 mod pile;

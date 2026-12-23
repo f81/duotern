@@ -1,0 +1,791 @@
+/* Two screens, the upper one (view/duo/upper.rs). The window loses its tabs
+   and bars and shows one agent at a time under a quiet header (.du-head);
+   its composer is the lower screen's to replace. Over the chat: the wall of
+   every agent (.du-wall), the new agent's folder (.du-new), a step of the
+   Tailscale flow (.du-tn), what is being said (.du-said) and the upper half
+   of the voice along the hinge (.du-wave). Nothing here takes a press but
+   the wall's scroll and the flow's field. */
+
+@layer defaults;
+
+@scope (html.tn-duo) {
+	:scope {
+		--du-head: calc(44px * var(--tn-zoom, 1));
+	}
+
+	#tabbar,
+	#widgetbar,
+	#sidebar,
+	#tn-band,
+	#ambient,
+	#tn-ph-top,
+	#statusline,
+	#carly,
+	#banners,
+	.tn-head,
+	.tn-nd.stage,
+	.tn-stage .tn-pane .tn-grip,
+	.pk-clip,
+	.pk-pile {
+		display: none;
+	}
+	#panel {
+		inset: 0;
+	}
+	#panel > .tn-stage {
+		inset: var(--du-head) 0 0 0;
+	}
+	/* talking stands in for the composer and what rides on it, but for the
+	   questions an agent asks there */
+	:scope:not(.tn-duo-sheet) .tn-stage .sf-dock {
+		display: none;
+	}
+	/* a question is read here and answered below, with these */
+	:scope.tn-duo-asks
+		.tn-stage
+		:is(
+			[data-role='omp.actions'],
+			[data-role='omp.plan.options'],
+			[data-role='omp.plan.tools'],
+			[data-role='omp.overlay.hints'],
+			.sf-tool-ask
+		) {
+		display: none;
+	}
+
+	.du {
+		position: absolute;
+		inset: 0;
+		z-index: 30;
+		pointer-events: none;
+	}
+
+	/* ---------- the computer in use does not answer: what it showed stays,
+	   dimmed, under a word on it */
+	#panel > .tn-stage {
+		transition: opacity 0.3s var(--ease);
+	}
+	:scope.tn-duo-away #panel > .tn-stage {
+		opacity: 0.42;
+	}
+	.du-away {
+		position: absolute;
+		top: calc(var(--du-head) + 12px);
+		left: 50%;
+		translate: -50% 0;
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		box-sizing: border-box;
+		max-width: calc(100% - 48px);
+		padding: 13px 16px;
+		border-radius: 12px;
+		background: var(--pop-fill);
+		backdrop-filter: var(--pop-filter);
+		box-shadow: var(--pop-shadow);
+		color: var(--t1);
+		font-size: 15px;
+		line-height: 1;
+		white-space: nowrap;
+		animation: duRise 0.32s var(--out);
+		&.bad {
+			color: var(--bad-ink);
+			.du-away-m {
+				display: none;
+			}
+		}
+	}
+	.du-away-m {
+		flex: none;
+		box-sizing: border-box;
+		width: 14px;
+		height: 14px;
+		border: 2px solid var(--l3);
+		border-top-color: var(--warn-ink);
+		border-radius: 50%;
+		animation: duSpin 0.8s linear infinite;
+	}
+	.du-away-t {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		text-box: trim-both cap alphabetic;
+	}
+
+	/* ---------- whose chat it is */
+	.du-head {
+		position: absolute;
+		top: 0;
+		left: 0;
+		right: 0;
+		zoom: var(--tn-zoom, 1);
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		height: 44px;
+		padding: 0 20px;
+		border-bottom: 1px solid var(--l1);
+		background: var(--bg-3);
+		font-size: 14px;
+		line-height: 1;
+		white-space: nowrap;
+	}
+	.du-ic .tn-dk {
+		--dk: 26px;
+		display: block;
+	}
+	.du-n {
+		flex: none;
+		color: var(--t1);
+		font-weight: 600;
+		text-box: trim-both cap alphabetic;
+	}
+	.du-t {
+		flex: 1;
+		min-width: 0;
+		overflow-x: clip;
+		text-overflow: ellipsis;
+		color: var(--t2);
+		text-box: trim-both cap alphabetic;
+	}
+	.du-st {
+		flex: none;
+		color: var(--t2);
+		text-box: trim-both cap alphabetic;
+		&[data-group='waiting'] {
+			color: var(--warn-ink);
+		}
+		&[data-group='failed'] {
+			color: var(--bad-ink);
+		}
+	}
+	.du-at,
+	.du-add,
+	.du-del {
+		flex: none;
+		color: var(--t3);
+		font-variant-numeric: tabular-nums;
+		text-box: trim-both cap alphabetic;
+	}
+	.du-add {
+		color: var(--ok-ink);
+	}
+	.du-del {
+		color: var(--bad-ink);
+	}
+
+	/* ---------- the wall: a tile an agent, where its key lies below */
+	.du-wall {
+		position: absolute;
+		inset: 0;
+		zoom: var(--tn-zoom, 1);
+		display: grid;
+		grid-template-columns: repeat(var(--du-cols), minmax(0, 1fr));
+		grid-auto-rows: minmax(0, 1fr);
+		gap: 12px;
+		padding: 16px;
+		background: var(--bg-2);
+		pointer-events: auto;
+		animation: duRise 0.32s var(--out);
+		/* one row of them stands amid the screen, no taller than it reads */
+		&.row {
+			grid-auto-rows: 240px;
+			align-content: center;
+		}
+		&.lone {
+			grid-template-columns: minmax(0, 440px);
+			justify-content: center;
+		}
+	}
+	.du-tile {
+		position: relative;
+		overflow: hidden;
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+		min-width: 0;
+		padding: 14px;
+		border-radius: 14px;
+		background: var(--bg-3);
+		box-shadow: var(--card-shadow);
+		transition:
+			background-color 0.2s var(--ease),
+			box-shadow 0.2s var(--ease);
+		&.cur {
+			background: var(--sel-bg);
+			box-shadow: var(--sel-shadow);
+		}
+		/* it hears what is said, which comes up from the hinge */
+		&::before {
+			content: '';
+			position: absolute;
+			inset: 0;
+			background: linear-gradient(to top, var(--live-ring), transparent 85%);
+			opacity: 0;
+			pointer-events: none;
+			transition: opacity 0.2s var(--ease);
+		}
+		&.hears::before {
+			opacity: 0.5;
+		}
+		> div {
+			position: relative;
+		}
+	}
+	.du-tile-h {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		font-size: 15px;
+		line-height: 1;
+	}
+	.du-tile-ic .tn-dk {
+		--dk: 30px;
+		display: block;
+	}
+	.du-tile-n {
+		flex: 1;
+		min-width: 0;
+		overflow-x: clip;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		color: var(--t1);
+		font-weight: 600;
+		text-box: trim-both cap alphabetic;
+	}
+	.du-tile-at {
+		flex: none;
+		color: var(--t3);
+		font-size: 12px;
+		font-variant-numeric: tabular-nums;
+		text-box: trim-both cap alphabetic;
+	}
+	.du-tile-t {
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		overflow: hidden;
+		color: var(--t2);
+		font-size: 13px;
+		line-height: 18px;
+		&:empty {
+			display: none;
+		}
+	}
+	.du-tile-w {
+		flex: 1;
+		min-height: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		overflow: hidden;
+		font-size: 13px;
+		line-height: 18px;
+	}
+	.du-tile-d {
+		flex: none;
+		color: var(--t1);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		.du-tile[data-group='waiting'] & {
+			color: var(--warn-ink);
+		}
+		.du-tile[data-group='failed'] & {
+			color: var(--bad-ink);
+		}
+	}
+	.du-tile-l {
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 3;
+		overflow: hidden;
+		color: var(--t3);
+	}
+
+	/* where its plan stands, else what its last calls did */
+	.du-plan {
+		flex: none;
+		display: flex;
+		gap: 3px;
+		i {
+			flex: 1;
+			height: 5px;
+			border-radius: 2px;
+			background: var(--fill-3);
+		}
+		.d {
+			background: var(--t3);
+		}
+		.n {
+			background: var(--accent);
+		}
+	}
+	.du-trail {
+		flex: none;
+		display: flex;
+		align-items: flex-end;
+		gap: 4px;
+		height: 18px;
+		i {
+			width: 4px;
+			border-radius: 2px;
+			background: var(--t4);
+		}
+		.r {
+			height: 6px;
+		}
+		.x {
+			height: 11px;
+		}
+		.e {
+			height: 18px;
+			background: var(--t2);
+		}
+		.bad {
+			background: var(--bad);
+		}
+		.now {
+			background: var(--accent);
+			animation: duBeat 1.2s var(--ease) infinite alternate;
+		}
+	}
+
+	/* ---------- a new agent: its folder, large, the words rising under it */
+	.du-new {
+		position: absolute;
+		inset: 0;
+		zoom: var(--tn-zoom, 1);
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		gap: 18px;
+		/* clear of the words rising from the foot */
+		padding: 0 32px 72px;
+		background: var(--bg-2);
+		color: var(--t1);
+		animation: duRise 0.32s var(--out);
+		> .ico {
+			width: 28px;
+			height: 28px;
+			color: var(--t3);
+		}
+	}
+	.du-new-l {
+		color: var(--t2);
+		font-size: 15px;
+		line-height: 1;
+	}
+	.du-new-f {
+		max-width: 100%;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-size: 44px;
+		font-weight: 600;
+		letter-spacing: -0.02em;
+		line-height: 1.1;
+	}
+
+	/* ---------- a step of the Tailscale flow: the code to scan beside its
+	   words, else the title, large and still, over the field it asks for or
+	   the computer under the cursor */
+	.du-tn {
+		position: absolute;
+		inset: 0;
+		zoom: var(--tn-zoom, 1);
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		gap: 20px;
+		padding: 0 32px;
+		background: var(--bg-2);
+		color: var(--t1);
+		text-align: center;
+		pointer-events: auto;
+		animation: duRise 0.32s var(--out);
+		> .ico {
+			width: 32px;
+			height: 32px;
+			color: var(--t3);
+		}
+		&.busy > .ico {
+			animation: duBeat 1.2s var(--ease) infinite alternate;
+		}
+		&.code {
+			flex-direction: row;
+			gap: 48px;
+			text-align: start;
+		}
+	}
+	/* the code sits on white in both themes: a phone's camera reads no
+	   inverted code, and the padding is its quiet zone */
+	.du-tn-card {
+		flex: none;
+		box-sizing: border-box;
+		width: 320px;
+		height: 320px;
+		padding: 32px;
+		border-radius: 20px;
+		background: var(--plate-light);
+		box-shadow: var(--card-shadow);
+	}
+	.du-tn-qr {
+		width: 100%;
+		height: 100%;
+	}
+	.du-tn-x {
+		width: 100%;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 14px;
+		.du-tn.code & {
+			align-items: flex-start;
+			width: auto;
+			max-width: 320px;
+		}
+	}
+	.du-tn-t {
+		max-width: 100%;
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 3;
+		overflow: hidden;
+		overflow-wrap: anywhere;
+		font-size: 44px;
+		font-weight: 600;
+		letter-spacing: -0.02em;
+		line-height: 1.1;
+		text-wrap: balance;
+		.du-tn.code & {
+			font-size: 34px;
+		}
+	}
+	.du-tn-d {
+		max-width: 640px;
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 4;
+		overflow: hidden;
+		color: var(--t2);
+		font-size: 17px;
+		line-height: 24px;
+		text-wrap: pretty;
+		white-space: pre-line;
+		&:empty {
+			display: none;
+		}
+		/* What the page behind the code has to be about shows whole. */
+		.du-tn.code & {
+			-webkit-line-clamp: 10;
+		}
+		.du-tn.fail & {
+			color: var(--bad-ink);
+		}
+	}
+	/* whether the computer is on */
+	.du-tn-s {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		color: var(--t3);
+		font-size: 15px;
+		line-height: 1;
+		i {
+			width: 8px;
+			height: 8px;
+			border-radius: 50%;
+			background: var(--t4);
+		}
+		&.on i {
+			background: var(--ok);
+		}
+	}
+	/* getting in: what is done is a quiet check, what runs a ring with its
+	   note under it, what is next an empty circle, dimmed */
+	.du-tn-steps {
+		align-self: center;
+		width: min(340px, 100%);
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+		margin: 14px 0 0;
+		padding: 0;
+		list-style: none;
+		text-align: start;
+	}
+	.du-tn-step {
+		display: grid;
+		grid-template-columns: 24px minmax(0, 1fr);
+		align-items: start;
+		column-gap: 14px;
+		color: var(--t3);
+		font-size: 20px;
+		line-height: 24px;
+		&[data-at='done'] {
+			color: var(--t2);
+		}
+		&[data-at='now'] {
+			color: var(--t1);
+			font-weight: 500;
+		}
+	}
+	.du-tn-mark {
+		position: relative;
+		box-sizing: border-box;
+		display: grid;
+		place-items: center;
+		width: 24px;
+		height: 24px;
+		border-radius: 50%;
+		box-shadow: inset 0 0 0 2px var(--l3);
+		.ico {
+			display: none;
+			width: 16px;
+			height: 16px;
+			stroke-width: 2;
+		}
+		.du-tn-step[data-at='done'] & {
+			box-shadow: none;
+			color: var(--t3);
+			.ico {
+				display: block;
+			}
+		}
+		.du-tn-step[data-at='now'] &::after {
+			content: '';
+			position: absolute;
+			inset: 0;
+			box-sizing: border-box;
+			border-radius: 50%;
+			border: 2px solid var(--accent);
+			border-right-color: transparent;
+			border-bottom-color: transparent;
+			animation: duSpin 0.8s linear infinite;
+		}
+		.du-tn-step[data-at='next'] & {
+			opacity: 0.6;
+		}
+	}
+	.du-tn-step-x {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		min-width: 0;
+	}
+	.du-tn-step-l {
+		min-height: 24px;
+		align-content: center;
+	}
+	.du-tn-step-n {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		color: var(--t3);
+		font-size: 15px;
+		font-weight: 400;
+		line-height: 20px;
+	}
+	.du-tn-in {
+		width: min(480px, 100%);
+		height: 56px;
+		padding: 0 18px;
+		border: 0;
+		border-radius: var(--r-card);
+		outline: none;
+		background: var(--bg-1);
+		box-shadow: inset 0 0 0 1px var(--l2);
+		color: var(--t1);
+		font: inherit;
+		font-size: 22px;
+		transition: box-shadow 0.2s var(--ease);
+		&::placeholder {
+			color: var(--t4);
+		}
+		&:focus {
+			box-shadow: inset 0 0 0 1px var(--l3);
+		}
+	}
+	/* the keyboard is up: what to type, and where, in the strip it leaves */
+	@media (max-height: 300px) {
+		.du-tn {
+			gap: 10px;
+			> .ico {
+				display: none;
+			}
+		}
+		.du-tn-x {
+			gap: 8px;
+		}
+		.du-tn-t {
+			font-size: 26px;
+			-webkit-line-clamp: 1;
+		}
+		.du-tn-d {
+			font-size: 15px;
+			line-height: 20px;
+			-webkit-line-clamp: 2;
+		}
+		.du-tn-in {
+			height: 48px;
+		}
+	}
+
+	/* ---------- what is being said: an outgoing message on the hinge. It
+	   keeps its words as it goes up into the chat, down to the lower screen
+	   or away */
+	.du-said {
+		position: absolute;
+		left: 0;
+		right: 0;
+		bottom: 0;
+		zoom: var(--tn-zoom, 1);
+		display: flex;
+		justify-content: flex-end;
+		padding: 88px 24px 34px;
+		visibility: hidden;
+		/* the chat gives way under it */
+		background: linear-gradient(transparent, var(--bg-3) 72%);
+		opacity: 0;
+		transition:
+			opacity 0.24s var(--ease),
+			visibility 0s 0.4s;
+		&.up {
+			visibility: visible;
+			opacity: 1;
+			transition:
+				opacity 0.18s var(--ease),
+				visibility 0s;
+		}
+	}
+	.du-bubble {
+		max-width: min(640px, 82%);
+		padding: 16px 18px;
+		border-radius: 18px;
+		background: var(--pop-fill);
+		backdrop-filter: var(--pop-filter);
+		box-shadow: var(--pop-shadow);
+		color: var(--t1);
+		transform-origin: 100% 100%;
+		.du-said.up & {
+			animation: duSpeak 0.42s var(--spring-snap);
+		}
+		.du-said[data-went='sent'] & {
+			animation: duSent 0.36s var(--out) both;
+		}
+		.du-said[data-went='down'] & {
+			animation: duDown 0.3s var(--ease) both;
+		}
+	}
+	.du-to {
+		display: flex;
+		gap: 8px;
+		color: var(--t3);
+		font-size: 13px;
+		line-height: 16px;
+	}
+	.du-words {
+		margin-top: 6px;
+		min-height: 30px;
+		font-size: 22px;
+		font-weight: 500;
+		letter-spacing: -0.01em;
+		line-height: 30px;
+		text-wrap: pretty;
+		/* what is still being heard may change */
+		.live {
+			color: var(--t2);
+		}
+		.du[data-stage='leaving'] & .live {
+			color: var(--t1);
+		}
+	}
+	.du-means {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		margin-top: 8px;
+		color: var(--t2);
+		font-size: 14px;
+		line-height: 20px;
+		.ico {
+			width: 14px;
+			height: 14px;
+			color: var(--t3);
+		}
+	}
+	/* nothing heard yet */
+	.du-dots {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		height: 30px;
+		i {
+			width: 8px;
+			height: 8px;
+			border-radius: 50%;
+			background: var(--live);
+			animation: duBeat 0.7s var(--ease) infinite alternate;
+		}
+		i:nth-child(2) {
+			animation-delay: 0.16s;
+		}
+		i:nth-child(3) {
+			animation-delay: 0.32s;
+		}
+	}
+
+	/* ---------- the voice along the hinge, its upper half */
+	.du-wave {
+		position: absolute;
+		left: 0;
+		right: 0;
+		bottom: 0;
+		height: 28px;
+		color: var(--live);
+		opacity: 0;
+		transition: opacity 0.3s var(--ease);
+		.du:is([data-stage='opening'], [data-stage='held'], [data-stage='locked']) & {
+			opacity: 1;
+		}
+	}
+}
+
+@keyframes duRise {
+	from {
+		opacity: 0;
+		transform: translateY(16px);
+	}
+}
+@keyframes duSpeak {
+	from {
+		opacity: 0;
+		transform: translateY(56px) scale(0.92);
+	}
+}
+@keyframes duSent {
+	to {
+		opacity: 0;
+		transform: translateY(-96px) scale(0.96);
+	}
+}
+@keyframes duDown {
+	to {
+		opacity: 0;
+		transform: translateY(96px);
+	}
+}
+@keyframes duSpin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+@keyframes duBeat {
+	from {
+		opacity: 0.35;
+	}
+}

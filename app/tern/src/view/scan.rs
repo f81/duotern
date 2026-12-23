@@ -194,7 +194,7 @@ pub fn open(app: &mut Tern) {
 fn start(app: &mut Tern) {
 	let inbox = Arc::new(Mutex::new(Inbox::default()));
 	app.scan.inbox = Arc::clone(&inbox);
-	if !camera::SUPPORTED {
+	if !camera::present() {
 		app.scan.phase = Phase::Failed(CameraError::Unsupported.to_string());
 	} else if camera::access() {
 		run(app);
@@ -412,7 +412,7 @@ fn desktop(app: &mut Tern, open: bool) {
 					</div>
 					<div class="tn-sc-foot">
 						<button ref={&mut close_btn} class="btn" on:click={ScanAction::Close}>{tr!("stage.scan.cancel")}</button>
-						<button class="btn accent" hidden={!(bad && camera::SUPPORTED)} on:click={ScanAction::Retry}>{tr!("stage.scan.try_again")}</button>
+						<button class="btn accent" hidden={!(bad && camera::present())} on:click={ScanAction::Retry}>{tr!("stage.scan.try_again")}</button>
 					</div>
 				</div>
 			}
@@ -510,7 +510,7 @@ fn sync_phone(app: &mut Tern) {
 				<span class="tn-pp-aim" class:live={live && found.is_none()} class:found={found.is_some()} aria-hidden="true"/>
 				<div class="tn-pp-status" class:bad={bad} role="status" hidden={live}>
 					<p class="tn-pp-why">{status(phase)}</p>
-					<button class="tn-pp-retry tp-press tp-btn" type="button" hidden={!(bad && camera::SUPPORTED)}
+					<button class="tn-pp-retry tp-press tp-btn" type="button" hidden={!(bad && camera::present())}
 						on:click={ScanAction::Retry}>{tr!("stage.scan.try_again")}</button>
 				</div>
 				<div class="tn-pp-pill" class:found={found.is_some()} hidden={!live}>

@@ -3,8 +3,8 @@
 # otherwise install in every job. Build caches (target/, Cargo's registry,
 # Docker images) live on the profiles' cache volumes, not here.
 #
-# The pins repeat tools/build/package-tern.sh, rust-toolchain.toml and
-# tern.yml: change them together, then push the file to both profiles:
+# The pins repeat tools/build/package-tern.sh, rust-toolchain.toml, tern.yml
+# and check.sh (Go): change them together, then push the file to both profiles:
 #
 #     nsc github profile update --profile_id <id> --dockerfile tools/ci/namespace/Dockerfile
 #
@@ -30,8 +30,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     mesa-vulkan-drivers libvulkan1 libegl1 libegl-mesa0 libgl1-mesa-dri fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 
-# wasm-pack and binaryen (tern.yml's `web` job), bun, uv, just, cargo-nextest
-# and the macOS SDK package-tern.sh pins.
+# wasm-pack and binaryen (tern.yml's `web` job), bun, uv, just, cargo-nextest,
+# the macOS SDK package-tern.sh pins, and Go, which builds the Android
+# builds' tailnet library (tools/tailnet/build.sh). Go is the release at least
+# as new as lib/tailnet/go/go.mod asks for; GOTOOLCHAIN=local keeps it from
+# fetching another one that no checksum here covers.
 RUN set -eux; cd /tmp; \
     get() { curl -fsSL --retry 5 --retry-all-errors -o "$1" "$2"; echo "$3  $1" | sha256sum -c -; }; \
     get wasm-pack.tgz https://github.com/rustwasm/wasm-pack/releases/download/v0.15.0/wasm-pack-v0.15.0-x86_64-unknown-linux-musl.tar.gz \
@@ -43,11 +46,15 @@ RUN set -eux; cd /tmp; \
     get sdk.tar.xz https://github.com/joseluisq/macosx-sdks/releases/download/15.5/MacOSX15.5.sdk.tar.xz \
         c15cf0f3f17d714d1aa5a642da8e118db53d79429eb015771ba816aa7c6c1cbd; \
     mkdir -p /opt/macos-sdk; tar -xJf sdk.tar.xz -C /opt/macos-sdk; \
+    get go.tgz https://go.dev/dl/go1.27.5.linux-amd64.tar.gz \
+        174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91; \
+    tar -xzf go.tgz -C /usr/local; ln -sf /usr/local/go/bin/go /usr/local/go/bin/gofmt /usr/local/bin/; \
     curl -fsSL https://bun.sh/install | BUN_INSTALL=/usr/local bash -s bun-v1.4.5; \
     curl -fsSL https://astral.sh/uv/install.sh | UV_INSTALL_DIR=/usr/local/bin UV_NO_MODIFY_PATH=1 sh; \
     curl -fsSL https://just.systems/install.sh | bash -s -- --to /usr/local/bin; \
     curl -fsSL https://get.nexte.st/latest/linux | tar -xzf - -C /usr/local/bin; \
     rm -rf /tmp/*
+ENV GOTOOLCHAIN=local
 
 # TERN_CROSS_DIR (package-tern.sh's pinned tools and sysroots) is the job
 # user's: builds add the musl and arm64 sysroots beside these.

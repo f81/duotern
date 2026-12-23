@@ -632,9 +632,9 @@ fn device_key() -> Option<PrivateKey> {
 ///
 /// # Errors
 /// See [`ConnectError`].
-#[cfg(desktop)]
+#[cfg(native)]
 pub(super) fn probe(spec: &HostSpec, options: &Options) -> Result<Identity, ConnectError> {
-	probe_with(spec, options, None).map(|(identity, _)| identity)
+	probe_login(spec, options, async |_| ()).map(|(identity, ())| identity)
 }
 
 /// What [`probe_with`] saw of its connection's path after the login.
@@ -657,6 +657,20 @@ pub(super) fn probe_with(
 	options: &Options,
 	watch: Option<Duration>,
 ) -> Result<(Identity, Option<PathSeen>), ConnectError> {
+	probe_login(spec, options, async |conn| match watch {
+		Some(within) => Some(direct_within(conn, within).await),
+		None => None,
+	})
+}
+
+/// [`probe`], then `then` with the logged-in connection before it hangs up
+/// (within the options' timeout, as the login).
+#[cfg(native)]
+fn probe_login<T>(
+	spec: &HostSpec,
+	options: &Options,
+	then: impl AsyncFnOnce(&Conn) -> T,
+) -> Result<(Identity, T), ConnectError> {
 	let mut link = Link::new(spec, options, &KnownHosts::at(&options.known_hosts));
 	// The diagnosis is of the way `spec` names, not of the host's others.
 	link.ways.truncate(1);
@@ -670,10 +684,7 @@ pub(super) fn probe_with(
 		let login = link.login(&dialer, &tried, None, None);
 		let outcome = tokio::time::timeout(options.timeout, login).await;
 		let login = settle(outcome, &tried.lock(), options.timeout)?;
-		let seen = match watch {
-			Some(within) => Some(direct_within(&login.conn, within).await),
-			None => None,
-		};
+		let seen = then(&login.conn).await;
 		login.conn.close(0, b"bye");
 		let _ = tokio::time::timeout(options.timeout, dialer.endpoints.wait_idle()).await;
 		Ok((login.identity, seen))
@@ -1377,7 +1388,6 @@ struct Login {
 	/// Its receiving half.
 	recv:     RecvStream,
 	/// The identity chain the host verified.
-	#[cfg_attr(not(desktop), expect(dead_code, reason = "only the desktop probes read it"))]
 	identity: Identity,
 	/// What the service said it is (`None`: a build before updates over
 	/// the link).
@@ -2189,6 +2199,9 @@ impl Link {
 		match &lane.leg {
 			Leg::Direct(config) => {
 				let addr = addr.ok_or_else(|| unreachable(&"no address"))?;
+				if stencil_net::tailscale::is_tailnet(addr.ip()) {
+					crate::tailnet::settled(addr.ip()).await;
+				}
 				let endpoint = dialer
 					.endpoints
 					.endpoint(addr.is_ipv6())

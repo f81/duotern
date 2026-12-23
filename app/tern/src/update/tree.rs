@@ -32,7 +32,8 @@ use sha2::{Digest, Sha256};
 use stencil_encoding::hex;
 use stencil_os::fs::LinkTo;
 
-use super::{PROGRESS_EVERY, is_sha256};
+use super::PROGRESS_EVERY;
+use crate::builds::is_sha256;
 
 /// The container's first bytes.
 const MAGIC: &[u8; 8] = b"TREEPAT1";

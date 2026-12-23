@@ -25,7 +25,7 @@ use super::{
 	hosts,
 	proto::Build,
 };
-use crate::update;
+use crate::builds;
 
 /// What a [`HostUpdate`] reports.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -91,7 +91,7 @@ impl HostUpdate {
 /// Resolves the newest build of `target` and has the service at `spec`
 /// install it, `emit`ting the download; how it ended.
 fn run(spec: &HostSpec, target: &str, emit: &mut dyn FnMut(UpdateEvent)) -> UpdateEvent {
-	let offer = match update::newest(target) {
+	let offer = match builds::newest(target) {
 		Ok(offer) => offer,
 		Err(why) => return UpdateEvent::Failed(why),
 	};
@@ -179,7 +179,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 			run = stencil_i18n::Arg::display(&run),
 		));
 	}
-	let offer = match update::newest(&service.target) {
+	let offer = match builds::newest(&service.target) {
 		Ok(offer) => offer,
 		Err(why) => return fail(&why),
 	};

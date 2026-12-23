@@ -132,14 +132,18 @@ mod tests {
 
 	/// An online tailnet node at `100.64.0.<n>` with `tags`.
 	fn node(name: &str, n: u8, tags: &[&str]) -> tailscale::Node {
+		let ip = IpAddr::V4(Ipv4Addr::new(100, 64, 0, n));
 		tailscale::Node {
+			id:     format!("n{n}"),
 			name:   name.to_owned(),
 			dns:    format!("{name}.tail1234.ts.net"),
-			ip:     Some(IpAddr::V4(Ipv4Addr::new(100, 64, 0, n))),
+			ip:     Some(ip),
+			ips:    vec![ip],
 			os:     String::from("linux"),
 			online: true,
 			login:  String::from("can@github"),
 			tags:   tags.iter().map(|t| (*t).to_owned()).collect(),
+			ssh:    Vec::new(),
 		}
 	}
 

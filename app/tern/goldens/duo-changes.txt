@@ -1,0 +1,16 @@
+# An agent's changes: the diff above, its files as a strip to run a finger
+# along below.
+speech access ready
+duo on
+size 833 468 2.30625
+ready
+surface-play "goldens/fixtures/omp-tool-edit-multi.jsonl" until 4
+target lower
+size 640 480 2
+target main
+wait 600
+duo scene changes
+wait 600
+shot duo-changes-upper
+target lower
+shot duo-changes-lower

@@ -1,0 +1,60 @@
+# A handheld's two screens: the agent's chat above, talk below. Held, the
+# pad listens; the words rise from the hinge as they are heard, wait a
+# moment to be taken back and go up into the chat.
+speech access ready
+duo on
+size 833 468 2.30625
+ready
+surface-play "goldens/fixtures/omp-chat.jsonl"
+tab new
+ready
+surface-play "goldens/fixtures/park-bench.jsonl"
+tab new
+ready
+surface-play "goldens/fixtures/park-docs.jsonl"
+target lower
+size 640 480 2
+wait 600
+shot duo-talk-lower
+target main
+shot duo-talk-upper
+# A finger on the pad: it listens under it.
+target lower
+down 400 300
+wait 40
+target main
+speech listening
+speech level 20
+wait 80
+speech level 70
+wait 80
+speech partial "Take new shots of"
+speech level 45
+wait 80
+speech level 80
+wait 80
+speech level 60
+wait 240
+freeze-anims
+shot duo-talk-heard
+target lower
+shot duo-talk-held
+thaw
+# Let go, it settles and waits.
+up 400 300
+wait 40
+target main
+speech settled "Take new shots of the board and use them in the README" "Take new shots of the bored and use them in the README"
+speech end
+wait 500
+freeze-anims
+shot duo-talk-words
+target lower
+shot duo-talk-leaving
+thaw
+# Taken back, it is a draft: hold a word to say it again.
+click ".dl-foot button"
+wait 400
+shot duo-talk-draft
+target main
+shot duo-talk-draft-upper

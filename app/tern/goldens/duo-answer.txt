@@ -1,0 +1,44 @@
+# What an agent waits for, read above and answered below: an approval, omp's
+# question and its form in pages, a plan.
+speech access ready
+duo on
+size 833 468 2.30625
+ready
+surface-play "goldens/fixtures/park-omp2.jsonl"
+target lower
+size 640 480 2
+wait 600
+shot duo-answer-approval
+target main
+shot duo-answer-approval-upper
+tab new
+ready
+surface-play "goldens/fixtures/omp-panel-ask.jsonl" until 1
+wait 600
+shot duo-answer-question-upper
+target lower
+shot duo-answer-question
+target main
+tab new
+ready
+surface-play "goldens/fixtures/omp-panel-ask-form.jsonl" until 1
+wait 600
+shot duo-answer-words-upper
+target lower
+shot duo-answer-words
+target main
+tab new
+ready
+surface-play "goldens/fixtures/omp-panel-ask-form.jsonl" until 4
+wait 600
+shot duo-answer-many-upper
+target lower
+shot duo-answer-many
+target main
+tab new
+ready
+surface-play "goldens/fixtures/omp-panel-plan-review.jsonl"
+wait 600
+shot duo-answer-plan-upper
+target lower
+shot duo-answer-plan

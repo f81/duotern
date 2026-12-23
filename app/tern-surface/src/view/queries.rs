@@ -511,6 +511,82 @@ impl View {
 			|| crate::page::close(&mut st, ui)
 	}
 
+	/// Opens the review of every file the chat's calls changed
+	/// ([`crate::review::files`] lists them), as the diff alone filling the
+	/// pane: only the scrolling patch under each file's sticky header, with no
+	/// title row, buttons, file list, backdrop or card. It shows with the next
+	/// sync, which this asks for. Open already, it is taken afresh from `doc`
+	/// and keeps its place: the same file at the same share, when that file is
+	/// still there.
+	///
+	/// `doc` is the chat's surface document and `dir` the program's directory
+	/// ([`Env::dir`]). Returns whether the chat changed any file; if not,
+	/// nothing opens.
+	pub fn review_open(&mut self, ui: &mut stencil_ui::Document, doc: &Document, dir: &str) -> bool {
+		let changes = crate::review::capture(doc, dir);
+		if changes.files.is_empty() {
+			return false;
+		}
+		let mut st = self.st.borrow_mut();
+		st.chrome.review_request = Some(crate::work_review::Request::Chat(changes));
+		st.dirty = true;
+		let now = ui.now;
+		ui.wake_at(now);
+		true
+	}
+
+	/// Whether the review [`Self::review_open`] opened shows.
+	pub fn reviewing(&self) -> bool {
+		let st = self.st.borrow();
+		st.chrome
+			.work_review
+			.as_ref()
+			.is_some_and(crate::work_review::Review::fills)
+	}
+
+	/// Closes the review [`Self::review_open`] opened, or withdraws its request
+	/// before the sync that would show it.
+	pub fn review_close(&mut self, ui: &mut stencil_ui::Document) {
+		let mut st = self.st.borrow_mut();
+		if matches!(st.chrome.review_request, Some(crate::work_review::Request::Chat(_))) {
+			st.chrome.review_request = None;
+		}
+		if st
+			.chrome
+			.work_review
+			.as_ref()
+			.is_some_and(crate::work_review::Review::fills)
+		{
+			crate::work_review::close(&mut st, ui);
+		}
+	}
+
+	/// Scrolls so the line `at` (0..=1) of the way through file `file` sits
+	/// just under the sticky header, at once, with no animation. `file` is a
+	/// place in [`crate::review::files`]. The line is exact where the file's
+	/// rows are laid out; a file far from the view lands by its height, and
+	/// exactly with the next [`Self::fit`], which builds its rows. The place
+	/// then holds as the rows around it settle, until the user scrolls.
+	pub fn review_seek(&mut self, ui: &mut stencil_ui::Document, file: usize, at: f32) {
+		let mut st = self.st.borrow_mut();
+		let Some(review) = st.chrome.work_review.as_mut().filter(|r| r.fills()) else {
+			return;
+		};
+		review.seek(ui, file, at);
+		st.dirty = true;
+	}
+
+	/// What of the review [`Self::review_open`] opened is in view; `None` while
+	/// it does not show or before its first layout.
+	pub fn review_in_view(&self, ui: &stencil_ui::Document) -> Option<crate::review::InView> {
+		let st = self.st.borrow();
+		st.chrome
+			.work_review
+			.as_ref()
+			.filter(|r| r.fills())?
+			.in_view(ui)
+	}
+
 	/// Whether a sheet covers the surface, so pane controls must not
 	/// intercept touches intended for it.
 	pub fn covered(&self) -> bool {

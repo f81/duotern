@@ -1184,7 +1184,12 @@ fn submit(app: &mut Tern) {
 /// Asks Carly `text` with what the user `attached`, about block `target`
 /// (`None`: the window alone, as from a Carly block): the question shows at
 /// once in her card and Carly blocks, before omp says anything.
-fn send(app: &mut Tern, text: String, attached: Vec<(u32, Attachment)>, target: Option<u64>) {
+pub(in crate::view) fn send(
+	app: &mut Tern,
+	text: String,
+	attached: Vec<(u32, Attachment)>,
+	target: Option<u64>,
+) {
 	app.ui
 		.state_mut::<Questions>(app.ui.body())
 		.expect("Carly history")

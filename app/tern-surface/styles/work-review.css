@@ -209,6 +209,16 @@
 		.sf-wr-patch {
 			z-index: 0;
 		}
+		/* Filling the pane, the diff stands alone: no backdrop or card around it. */
+		&.fill {
+			place-items: stretch;
+			background: none;
+			backdrop-filter: none;
+			/* the keys can be nowhere else */
+			.sf-wr-viewport:focus-visible {
+				box-shadow: none;
+			}
+		}
 		&.narrow .sf-wr-card {
 			width: calc(100% - 12px);
 			height: calc(100% - 16px);

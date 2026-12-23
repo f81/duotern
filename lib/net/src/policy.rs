@@ -35,6 +35,13 @@
 //! nodes — never the node's name. The first user a matching rule names
 //! explicitly is the default when a client names none.
 //!
+//! A user's own service has no file: its built-in policy lets in the keys of
+//! the user's own `authorized_keys` ([`Policy::own_keys`]), and, when the
+//! user lets their Tailscale devices in, the nodes of the tailnet login this
+//! machine's own node belongs to ([`Policy::own_devices`]), acting as that
+//! user. Which connections may claim a Tailscale identity at all stays the
+//! server's decision, as for a file's `tailscale = true`.
+//!
 //! Rules are checked against the account the name resolves to: its
 //! canonical name must be the one asked for, and `*` never admits an
 //! account with uid 0 however it is spelled (`root`, `toor`, …).
@@ -164,6 +171,9 @@ pub enum Origin {
 	Missing(PathBuf),
 	/// User mode's built-in policy ([`Policy::own_keys`]).
 	OwnKeys,
+	/// User mode's built-in policy with the nodes of this Tailscale login
+	/// ([`Policy::own_devices`]).
+	OwnDevices(String),
 }
 
 /// Who may act as whom.
@@ -231,6 +241,27 @@ impl Policy {
 		}
 	}
 
+	/// [`own_keys`](Self::own_keys) that also lets the Tailscale identity
+	/// `login`, the login this machine's own node belongs to, act as `user`:
+	/// the owner's other devices, as the owner (Tailscale identities count
+	/// with it). A tagged node's identity is its tag, never a login, so no
+	/// tagged node matches; and a `login` that is empty, the wildcard or a
+	/// tag adds nothing (the policy stays [`own_keys`](Self::own_keys)'s).
+	pub fn own_devices(user: &str, login: &str) -> Self {
+		let mut policy = Self::own_keys(user);
+		if login.is_empty() || login == "*" || login.starts_with("tag:") {
+			return policy;
+		}
+		policy.rules.push(Rule {
+			method:   Some(MethodName::Tailscale),
+			identity: login.to_owned(),
+			users:    vec![user.to_owned()],
+		});
+		policy.tailscale = true;
+		policy.origin = Origin::OwnDevices(login.to_owned());
+		policy
+	}
+
 	/// Whether it has no active rule (or none naming a user): every login
 	/// is refused.
 	pub fn is_empty(&self) -> bool {
@@ -260,6 +291,9 @@ impl Policy {
 			},
 			Origin::OwnKeys => {
 				tr!("policy.own_keys", file = "authorized_keys")
+			},
+			Origin::OwnDevices(login) => {
+				tr!("policy.own_devices", file = "authorized_keys", login = login.as_str())
 			},
 		}
 	}
@@ -393,6 +427,49 @@ mod tests {
 			toor.allows(Method::SshKey, "SHA256:k", "toor", Privilege::Root),
 			"named explicitly, it may"
 		);
+	}
+
+	#[test]
+	fn own_devices_add_the_owners_login_to_the_own_keys() {
+		let alone = Policy::own_keys("can");
+		assert!(!alone.tailscale(), "Tailscale identities do not count without the devices");
+		assert!(!alone.allows(Method::Tailscale, "can@github", "can", Privilege::User));
+		let with = Policy::own_devices("can", "can@github");
+		assert!(with.tailscale(), "…and count with them");
+		assert!(with.allows(Method::Tailscale, "can@github", "can", Privilege::User));
+		assert!(
+			with.allows(Method::Tailscale, "Can@GitHub", "can", Privilege::User),
+			"a login in another case is the same login"
+		);
+		assert!(
+			!with.allows(Method::Tailscale, "other@github", "can", Privilege::User),
+			"another login is not the owner"
+		);
+		assert!(
+			!with.allows(Method::Tailscale, "tag:ci", "can", Privilege::User),
+			"a tagged node is not the owner"
+		);
+		assert!(
+			!with.allows(Method::Tailscale, "can@github", "other", Privilege::User),
+			"only as the owner"
+		);
+		assert!(
+			!with.allows(Method::Tailscale, "can@github", "root", Privilege::Root),
+			"the owner's devices are not root"
+		);
+		assert_eq!(with.default_user(Method::Tailscale, "can@github"), Some("can"));
+		assert_eq!(with.default_user(Method::Tailscale, "other@github"), None);
+		assert!(with.allows(Method::SshKey, "SHA256:x", "can", Privilege::User), "the keys stay");
+		assert!(with.describe().contains("can@github"), "{}", with.describe());
+		assert!(!alone.describe().contains("github"), "{}", alone.describe());
+		assert_ne!(with.describe(), alone.describe());
+		for login in ["", "*", "tag:ci"] {
+			assert_eq!(
+				Policy::own_devices("can", login),
+				alone,
+				"{login:?} names no owner: nothing is added (a wildcard would admit everyone)"
+			);
+		}
 	}
 
 	#[test]

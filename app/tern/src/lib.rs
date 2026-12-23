@@ -64,6 +64,8 @@ pub mod attention;
 #[cfg(desktop)]
 pub mod background_profile;
 pub mod browse;
+#[cfg(native)]
+pub mod builds;
 pub mod canvas;
 #[cfg(native)]
 pub mod caps;
@@ -93,6 +95,8 @@ pub mod gitinfo;
 pub mod gitwatch;
 #[cfg(native)]
 pub mod gpu;
+#[cfg(native)]
+pub(crate) mod http;
 pub mod i18n;
 pub mod inbox;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
@@ -131,7 +135,7 @@ pub mod sandbox;
 pub mod sealed;
 pub mod session;
 pub mod settings;
-#[cfg(desktop)]
+#[cfg(native)]
 pub mod signed;
 #[cfg(all(unix, hosts))]
 pub mod snippet;
@@ -139,6 +143,8 @@ pub mod snippet;
 pub mod ssh;
 #[cfg(native)]
 pub mod syntaxes;
+#[cfg(native)]
+pub mod tailnet;
 pub mod themes;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub mod tray;

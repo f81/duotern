@@ -26,7 +26,8 @@
 //! welcome, while the host it showed last is on its way back (or failed to
 //! come back), shows that host instead of how to connect a computer: its
 //! mark in a ring, what Tern is doing, the host's address, state and who
-//! you are there, then Switch host… and Retry now in the thumb zone.
+//! you are there, then Switch host… and Retry now, on a phone in the thumb
+//! zone and on two screens on the lower one ([`super::duo`]).
 
 use stencil_i18n::tr;
 use stencil_ui::{
@@ -532,7 +533,7 @@ fn cold_card(ui: &mut Document, root: NodeId, host: Option<&Host>) -> NodeId {
 }
 
 /// Retry now: a host that failed to come back connects again.
-fn cold_retry(app: &mut Tern) {
+pub(in crate::view) fn cold_retry(app: &mut Tern) {
 	let Some(host) = cold_host(&app.session)
 		.filter(|h| matches!(h.link.state, HostState::Failed(_)))
 		.map(|h| h.id)

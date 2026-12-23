@@ -100,9 +100,17 @@ fingerprint against `sudo tern remote host-key` when reconnecting.
 Turn on **Settings › Hosts › Sharing › Share sessions** to offer this
 computer's sessions to your other devices, on macOS, Linux and Windows
 alike. To pair a phone, choose **Connect from mobile…** here and scan the
-code with Tern on Android or iOS. Another computer connects with **Add
+code with Tern on Android or iOS; **Copy link** gives the same as a link,
+for a device without a camera. Another computer connects with **Add
 remote host…** ([Adding a host](#adding-a-host)), which needs an SSH server
 on this computer (on Windows, the OpenSSH Server optional feature).
+
+If this computer runs Tailscale, **Let my Tailscale devices in** (below
+**Share sessions**, off by default) spares your own devices the code: a
+device with the same Tailscale account as this computer connects over the
+tailnet and works as you here. On a shared computer, check first that this
+account is yours. Tagged devices, other people's devices, and other users
+of this computer still need a code or a key.
 
 From a shell:
 
