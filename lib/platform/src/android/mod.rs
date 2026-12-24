@@ -149,7 +149,8 @@ static SCREEN_DP: Mutex<[i32; 3]> = Mutex::new([0; 3]);
 /// The APK's activity must be `StencilActivity` (packaged by
 /// `tools/android/build.sh`): besides the input method's editor, its
 /// pre-draw gate holds the launch screen until the first native present,
-/// without blocking Java layout or lifecycle callbacks.
+/// without blocking Java layout or lifecycle callbacks. An app that takes
+/// longer than Android waits for a window gets one that looks the same.
 ///
 /// # Panics
 /// When the certificate verifier cannot reach the activity through JNI.
@@ -655,7 +656,10 @@ pub fn run(options: WindowOptions, app: Box<dyn App>) -> ! {
 	#[cfg(feature = "sound")]
 	crate::sound::stop_all();
 	tracing::info!("activity destroyed");
-	std::process::exit(0)
+	// SAFETY: `_exit` takes no pointer and ends the process. `exit` would first
+	// destroy the C++ statics that Android's own drawing threads still use,
+	// which aborts it.
+	unsafe { libc::_exit(0) }
 }
 
 impl View {

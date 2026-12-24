@@ -1317,10 +1317,13 @@ rustflags = ["-Zlocation-detail=none", "--cfg=stencil_shipping", "-Zthreads=8"]
 # platform looper ignores, so it only silences that per-frame error. It also
 # resolves AMotionEvent_getActionButton (API 33) at runtime, which linked
 # directly kept Tern from loading on Android 12 and older, and gives
-# NativeActivity's KeyEvent the flags GameActivity's has. The changes are also
-# kept as vendor/android-activity.patch, to reapply on an upgrade; drop them
-# once upstream stops treating callback results as errors and linking API 33
-# symbols, and has those flags.
+# NativeActivity's KeyEvent the flags GameActivity's has. Its lifecycle
+# callbacks no longer wait for an app that has not reached its event loop,
+# which on a slow device kept Android waiting for a window until it called
+# the app stuck. The changes are also kept as vendor/android-activity.patch,
+# to reapply on an upgrade; drop them once upstream stops treating callback
+# results as errors and linking API 33 symbols, has those flags and lets an
+# app start without holding up its activity.
 # khronos-egl 6.0.0 with a `// stencil patch:` fix: a failed EGL call whose
 # driver set no error (Mesa's Intel driver under Wayland, presenting through
 # stencil-gfx's GL backend) panicked unwrapping `eglGetError`'s `SUCCESS`; it

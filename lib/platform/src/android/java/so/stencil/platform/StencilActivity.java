@@ -25,6 +25,8 @@ import android.media.ExifInterface;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Process;
+import android.os.SystemClock;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.text.Editable;
@@ -69,15 +71,16 @@ import java.util.HashSet;
 /**
  * NativeActivity's surface and input queue, with an editor only for IME input, the
  * edit menu and loupe, and a pre-draw gate that keeps the launch screen until the
- * first native frame presented. Native code posts the app's notifications through
- * it (StencilNotifications) and hears their taps and buttons from it; it asks for
- * the push service's token and keeps the keys of pushed notifications through it
- * too (PushStore), and shows each host's live update through it (LiveUpdate),
- * whose answer buttons open it. It opens the system's photo picker, camera app and
- * document picker for native code as well, and hands back what the user chose. The
- * images other apps share with Tern it copies into its cache for native code. On a
- * device with two screens it shows native code's window on the other one
- * (SecondScreen), and it listens to speech for native code (SpeechInput).
+ * first native frame presented (when that takes long, LaunchWindow stands in for it).
+ * Native code posts the app's notifications through it (StencilNotifications) and
+ * hears their taps and buttons from it; it asks for the push service's token and keeps
+ * the keys of pushed notifications through it too (PushStore), and shows each host's
+ * live update through it (LiveUpdate), whose answer buttons open it. It opens the
+ * system's photo picker, camera app and document picker for native code as well, and
+ * hands back what the user chose. The images other apps share with Tern it copies into
+ * its cache for native code. On a device with two screens it shows native code's window
+ * on the other one (SecondScreen), and it listens to speech for native code
+ * (SpeechInput).
  */
 public final class StencilActivity extends NativeActivity {
     private static final int COMMIT = 0;
@@ -123,10 +126,13 @@ public final class StencilActivity extends NativeActivity {
     private boolean barsHidden;
     // The first native frame presented: the launch screen may go (UI thread only).
     private boolean presented;
+    // What stands in for the launch screen when that frame takes long, once it does
+    // (UI thread only).
+    private LaunchWindow launch;
     private EditorView editor;
     private View nativeContent;
-    // Native code registered nativeOpenUrl and nativeReceived (UI thread only);
-    // until then, the launch link and the shares copied, oldest first, wait here.
+    // Native code registered nativeInsets, nativeOpenUrl and nativeReceived (UI thread
+    // only); until then, the launch link and the shares copied, oldest first, wait here.
     private boolean nativeReady;
     private String pendingUrl;
     private final ArrayList<String[]> pendingReceived = new ArrayList<>();
@@ -261,6 +267,11 @@ public final class StencilActivity extends NativeActivity {
     private boolean launching = true;
     // How long the system takes to tell a window that changed screens about its focus.
     private static final long FOCUS_SETTLES_MS = 300;
+    // How long after the process started LaunchWindow waits for the first native frame.
+    // Android's five seconds started before it did, and end only once the window has drawn.
+    private static final long LAUNCH_PATIENCE_MS = 2000;
+    // How long the system takes to show the activity's window once it may draw.
+    private static final long LAUNCH_ENDS_MS = 100;
     private final SpeechInput speech = new SpeechInput(this);
     // What that request waits for: the request code of its picker's result, or
     // CAPTURE_PERMISSION while the user is asked for the camera.
@@ -302,28 +313,9 @@ public final class StencilActivity extends NativeActivity {
                 screen = display.getDisplayId();
                 editor.post(this::lookAtScreen);
             }
-            WindowInsets insets = editor.getRootWindowInsets();
-            boolean keyboard = insets != null && (Build.VERSION.SDK_INT >= 30
-                    ? insets.isVisible(WindowInsets.Type.ime())
-                    : insets.getSystemWindowInsetBottom() > insets.getStableInsetBottom());
-            int left = 0;
-            int right = 0;
-            if (insets != null && Build.VERSION.SDK_INT >= 29) {
-                Insets gestures = insets.getSystemGestureInsets();
-                left = gestures.left;
-                right = gestures.right;
+            if (nativeReady) {
+                pushInsets();
             }
-            // Native input reads its own copy on every touch down and Back press:
-            // push only changes rather than have it call into Java per event.
-            if (insetsPushed && keyboard == keyboardVisible
-                    && left == backGestureLeft && right == backGestureRight) {
-                return;
-            }
-            insetsPushed = true;
-            keyboardVisible = keyboard;
-            backGestureLeft = left;
-            backGestureRight = right;
-            nativeInsets(keyboard, left, right);
         });
         applyTextInput(true);
         // A recreated activity or a launch from Recents carries the link it
@@ -332,6 +324,46 @@ public final class StencilActivity extends NativeActivity {
             forwardUrl(getIntent());
             forwardReceived(getIntent());
             forwardClick(getIntent());
+        }
+    }
+
+    // Native input reads its own copy on every touch down and Back press: push only
+    // changes rather than have it call into Java per event.
+    private void pushInsets() {
+        WindowInsets insets = editor.getRootWindowInsets();
+        boolean keyboard = insets != null && (Build.VERSION.SDK_INT >= 30
+                ? insets.isVisible(WindowInsets.Type.ime())
+                : insets.getSystemWindowInsetBottom() > insets.getStableInsetBottom());
+        int left = 0;
+        int right = 0;
+        if (insets != null && Build.VERSION.SDK_INT >= 29) {
+            Insets gestures = insets.getSystemGestureInsets();
+            left = gestures.left;
+            right = gestures.right;
+        }
+        if (insetsPushed && keyboard == keyboardVisible
+                && left == backGestureLeft && right == backGestureRight) {
+            return;
+        }
+        insetsPushed = true;
+        keyboardVisible = keyboard;
+        backGestureLeft = left;
+        backGestureRight = right;
+        nativeInsets(keyboard, left, right);
+    }
+
+    /** Has LaunchWindow stand in for the first native frame when that takes too long. */
+    private void awaitFirstFrame() {
+        if (presented || launch != null || isDestroyed()) {
+            return;
+        }
+        long left = Process.getStartUptimeMillis() + LAUNCH_PATIENCE_MS
+                - SystemClock.uptimeMillis();
+        if (left > 0) {
+            getWindow().getDecorView().postDelayed(this::awaitFirstFrame, left);
+        } else {
+            launch = new LaunchWindow(this);
+            launch.show();
         }
     }
 
@@ -1142,11 +1174,12 @@ public final class StencilActivity extends NativeActivity {
     }
 
     /**
-     * Called by native code on the UI thread once nativeOpenUrl and nativeReceived
-     * are registered.
+     * Called by native code on the UI thread once nativeInsets, nativeOpenUrl and
+     * nativeReceived are registered.
      */
     public void nativeReady() {
         nativeReady = true;
+        pushInsets();
         if (pendingUrl != null) {
             String url = pendingUrl;
             pendingUrl = null;
@@ -1368,7 +1401,11 @@ public final class StencilActivity extends NativeActivity {
     /** Called by native code on the UI thread once the first native frame presented. */
     public void firstFramePresented() {
         presented = true;
-        getWindow().getDecorView().invalidate();
+        View decor = getWindow().getDecorView();
+        decor.invalidate();
+        if (launch != null) {
+            decor.postDelayed(launch::dismiss, LAUNCH_ENDS_MS);
+        }
     }
 
     /**
@@ -1680,6 +1717,7 @@ public final class StencilActivity extends NativeActivity {
             asks = 0;
         }
         lookAtScreen();
+        awaitFirstFrame();
     }
 
     // Moving to another screen is one of the changes the manifest has the activity handle.
@@ -1706,6 +1744,9 @@ public final class StencilActivity extends NativeActivity {
         }
         inputEnabled = false;
         keyboardRequested = false;
+        if (launch != null) {
+            launch.dismiss();
+        }
         if (second != null) {
             second.close();
         }

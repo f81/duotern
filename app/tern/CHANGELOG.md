@@ -28,6 +28,7 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - On tablets, the page shown at launch while a computer reconnects had no layout, and its buttons looked like plain text
+- Android could say that Tern isn't responding when a key or controller button was pressed while it started on a slow device
 
 ## 1.0.2
 

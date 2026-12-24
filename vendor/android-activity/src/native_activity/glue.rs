@@ -149,6 +149,12 @@ impl NativeActivityGlue {
         self.inner.mutex.lock().unwrap().read_cmd()
     }
 
+    // stencil patch: see `NativeActivityState::polling`.
+    /// For the Rust main thread to say that it polls events
+    pub fn start_polling(&self) {
+        self.mutex.lock().unwrap().polling = true;
+    }
+
     /// For the Rust main thread to get an [`InputQueue`] that wraps the AInputQueue pointer
     /// we have and at the same time ensure that the input queue is attached to the given looper.
     ///
@@ -246,9 +252,23 @@ pub struct NativeActivityState {
 
     pub pending_input_queue: *mut ndk_sys::AInputQueue,
     pub pending_window: Option<NativeWindow>,
+
+    // stencil patch: the callbacks waited from the thread's start on, so that an app
+    // that took long to get to its loop kept the activity from having a window.
+    /// Whether the `android_main` thread has polled events yet
+    ///
+    /// Until it has, the JVM callbacks leave their commands for it without waiting
+    /// until they are handled.
+    pub polling: bool,
 }
 
 impl NativeActivityState {
+    // stencil patch: see `polling`.
+    /// Whether a JVM callback can wait for the `android_main` thread to handle its command
+    fn handles_cmds(&self) -> bool {
+        self.thread_state == NativeThreadState::Running && self.polling
+    }
+
     pub fn read_cmd(&mut self) -> Option<AppCmd> {
         let mut cmd_i: i8 = 0;
         loop {
@@ -300,6 +320,14 @@ impl NativeActivityState {
                 }
             }
         }
+    }
+
+    /// The window Android gave last, whether or not the app has it yet
+    fn latest_window(&self) -> Option<*mut ndk_sys::ANativeWindow> {
+        self.pending_window
+            .as_ref()
+            .or(self.window.as_ref())
+            .map(|window| window.ptr().as_ptr())
     }
 
     pub unsafe fn attach_input_queue_to_looper(
@@ -392,6 +420,7 @@ impl WaitableNativeActivityState {
                 destroyed: false,
                 pending_input_queue: ptr::null_mut(),
                 pending_window: None,
+                polling: false,
             }),
             cond: Condvar::new(),
         }
@@ -440,66 +469,49 @@ impl WaitableNativeActivityState {
 
     pub fn notify_window_resized(&self, native_window: *mut ndk_sys::ANativeWindow) {
         let mut guard = self.mutex.lock().unwrap();
-        // set_window always syncs .pending_window back to .window before returning. This callback
-        // from Android can never arrive at an interim state, and validates that Android:
+        // set_window syncs .pending_window back to .window before returning, or (stencil patch)
+        // leaves it for the first poll. This validates that Android:
         // 1. Only provides resizes in between onNativeWindowCreated and onNativeWindowDestroyed;
         // 2. Doesn't call it on a bogus window pointer that we don't know about.
-        debug_assert_eq!(guard.window.as_ref().unwrap().ptr().as_ptr(), native_window);
+        debug_assert_eq!(guard.latest_window(), Some(native_window));
         guard.write_cmd(AppCmd::WindowResized);
     }
 
     pub fn notify_window_redraw_needed(&self, native_window: *mut ndk_sys::ANativeWindow) {
         let mut guard = self.mutex.lock().unwrap();
-        // set_window always syncs .pending_window back to .window before returning. This callback
-        // from Android can never arrive at an interim state, and validates that Android:
+        // set_window syncs .pending_window back to .window before returning, or (stencil patch)
+        // leaves it for the first poll. This validates that Android:
         // 1. Only provides resizes in between onNativeWindowCreated and onNativeWindowDestroyed;
         // 2. Doesn't call it on a bogus window pointer that we don't know about.
-        debug_assert_eq!(guard.window.as_ref().unwrap().ptr().as_ptr(), native_window);
+        debug_assert_eq!(guard.latest_window(), Some(native_window));
         guard.write_cmd(AppCmd::WindowRedrawNeeded);
     }
 
+    // stencil patch: the queue (and set_window's window) stays pending for a thread that
+    // doesn't poll yet. One that Android took back before it did is never seen by it.
     unsafe fn set_input(&self, input_queue: *mut ndk_sys::AInputQueue) {
         let mut guard = self.mutex.lock().unwrap();
 
-        // The pending_input_queue state should only be set while in this method, and since
-        // it doesn't allow re-entrance and is cleared before returning then we expect
-        // this to be null
-        debug_assert!(
-            guard.pending_input_queue.is_null(),
-            "InputQueue update clash"
-        );
-
         guard.pending_input_queue = input_queue;
         guard.write_cmd(AppCmd::InputQueueChanged);
-        while guard.thread_state == NativeThreadState::Running
-            && guard.input_queue != guard.pending_input_queue
-        {
+        while guard.handles_cmds() && guard.input_queue != input_queue {
             guard = self.cond.wait(guard).unwrap();
         }
-        guard.pending_input_queue = ptr::null_mut();
     }
 
     unsafe fn set_window(&self, window: Option<NativeWindow>) {
         let mut guard = self.mutex.lock().unwrap();
 
-        // The pending_window state should only be set while in this method, and since
-        // it doesn't allow re-entrance and is cleared before returning then we expect
-        // this to be None
-        debug_assert!(guard.pending_window.is_none(), "NativeWindow update clash");
-
         if guard.window.is_some() {
             guard.write_cmd(AppCmd::TermWindow);
         }
-        guard.pending_window = window;
-        if guard.pending_window.is_some() {
+        guard.pending_window = window.clone();
+        if window.is_some() {
             guard.write_cmd(AppCmd::InitWindow);
         }
-        while guard.thread_state == NativeThreadState::Running
-            && guard.window != guard.pending_window
-        {
+        while guard.handles_cmds() && guard.window != window {
             guard = self.cond.wait(guard).unwrap();
         }
-        guard.pending_window = None;
     }
 
     unsafe fn set_content_rect(&self, rect: *const ndk_sys::ARect) {
@@ -520,7 +532,7 @@ impl WaitableNativeActivityState {
         };
         guard.write_cmd(cmd);
 
-        while guard.thread_state == NativeThreadState::Running && guard.activity_state != state {
+        while guard.handles_cmds() && guard.activity_state != state {
             guard = self.cond.wait(guard).unwrap();
         }
     }
@@ -532,8 +544,11 @@ impl WaitableNativeActivityState {
         // it doesn't allow re-entrance and is cleared before returning then we expect
         // this to be None
         debug_assert!(!guard.app_has_saved_state, "SaveState request clash");
-        guard.write_cmd(AppCmd::SaveState);
-        while guard.thread_state == NativeThreadState::Running && !guard.app_has_saved_state {
+        // stencil patch: an app that doesn't poll yet has no state to save.
+        if guard.handles_cmds() {
+            guard.write_cmd(AppCmd::SaveState);
+        }
+        while guard.handles_cmds() && !guard.app_has_saved_state {
             guard = self.cond.wait(guard).unwrap();
         }
         guard.app_has_saved_state = false;
@@ -593,12 +608,14 @@ impl WaitableNativeActivityState {
         self.cond.notify_all();
     }
 
+    /// Returns whether there is something to tell the app: `InitWindow` is about nothing
+    /// (stencil patch) when Android took the window back before the app polled events.
     pub unsafe fn pre_exec_cmd(
         &self,
         cmd: AppCmd,
         looper: *mut ndk_sys::ALooper,
         input_queue_ident: libc::c_int,
-    ) {
+    ) -> bool {
         log::trace!("Pre: AppCmd::{:#?}", cmd);
         match cmd {
             AppCmd::InputQueueChanged => {
@@ -612,7 +629,10 @@ impl WaitableNativeActivityState {
             }
             AppCmd::InitWindow => {
                 let mut guard = self.mutex.lock().unwrap();
-                guard.window = guard.pending_window.clone();
+                let Some(window) = guard.pending_window.take() else {
+                    return false;
+                };
+                guard.window = Some(window);
                 self.cond.notify_one();
             }
             AppCmd::Resume | AppCmd::Start | AppCmd::Pause | AppCmd::Stop => {
@@ -640,6 +660,7 @@ impl WaitableNativeActivityState {
             }
             _ => {}
         }
+        true
     }
 
     pub unsafe fn post_exec_cmd(&self, cmd: AppCmd) {

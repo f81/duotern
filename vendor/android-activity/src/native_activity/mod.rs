@@ -189,6 +189,7 @@ impl AndroidAppInner {
         F: FnMut(PollEvent<'_>),
     {
         trace!("poll_events");
+        self.native_activity.start_polling();
 
         unsafe {
             let mut fd: i32 = 0;
@@ -277,13 +278,13 @@ impl AndroidAppInner {
                                 };
 
                                 trace!("Calling pre_exec_cmd({ipc_cmd:#?})");
-                                self.native_activity.pre_exec_cmd(
+                                let news = self.native_activity.pre_exec_cmd(
                                     ipc_cmd,
                                     self.looper_as_ptr(),
                                     LOOPER_ID_INPUT,
                                 );
 
-                                if let Some(main_cmd) = main_cmd {
+                                if let Some(main_cmd) = main_cmd.filter(|_| news) {
                                     trace!("Invoking callback for ID_MAIN command = {main_cmd:?}");
                                     callback(PollEvent::Main(main_cmd));
                                 }
