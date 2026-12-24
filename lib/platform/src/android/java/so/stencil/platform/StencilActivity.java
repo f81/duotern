@@ -124,6 +124,8 @@ public final class StencilActivity extends NativeActivity {
     private int backGestureRight;
     // The system's bars are hidden (UI thread only): see showSystemBars.
     private boolean barsHidden;
+    // An activity started native code in this process (UI thread only).
+    private static boolean used;
     // The first native frame presented: the launch screen may go (UI thread only).
     private boolean presented;
     // What stands in for the launch screen when that frame takes long, once it does
@@ -281,6 +283,12 @@ public final class StencilActivity extends NativeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        if (used) {
+            // The user closed the app while it was still starting, and opened it again.
+            // Native code runs for one activity: Android starts this one in a new process.
+            Process.killProcess(Process.myPid());
+        }
+        used = true;
         super.onCreate(savedInstanceState);
         View decor = getWindow().getDecorView();
         decor.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
