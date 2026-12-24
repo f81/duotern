@@ -1,5 +1,6 @@
 package so.stencil.platform;
 
+import android.app.ActivityManager;
 import android.app.ActivityOptions;
 import android.app.NativeActivity;
 import android.app.PendingIntent;
@@ -407,6 +408,14 @@ public final class StencilActivity extends NativeActivity {
                         Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION),
                 ActivityOptions.makeBasic()
                         .setLaunchDisplayId(Display.DEFAULT_DISPLAY).toBundle());
+    }
+
+    /** Makes the main screen the one used last, as a touch there does. */
+    private void useMainScreen() {
+        ActivityManager manager = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+        for (ActivityManager.AppTask task : manager.getAppTasks()) {
+            task.moveToFront();
+        }
     }
 
     /**
@@ -1592,13 +1601,16 @@ public final class StencilActivity extends NativeActivity {
     private void applyTextInput(boolean restart) {
         InputMethodManager manager = inputMethodManager();
         if (inputEnabled) {
-            if (restart || !editor.hasFocus()) {
+            // The keyboard types on the screen used last, which may be the other one. Where
+            // the focus has to come back from there, it shows once that is here.
+            boolean away = keyboardRequested && second != null && second.hasFocus();
+            if (away) {
+                useMainScreen();
+            }
+            if (restart || away || !editor.hasFocus()) {
                 focusEditor(manager);
             }
-            if (keyboardRequested && second != null && second.hasFocus()) {
-                // The keyboard types where the focus is. It shows once the focus is back.
-                comeToMainScreen();
-            } else if (keyboardRequested) {
+            if (keyboardRequested) {
                 // A new view/connection may not yet be attached or served by the IME.
                 editor.post(() -> {
                     if (inputEnabled && keyboardRequested

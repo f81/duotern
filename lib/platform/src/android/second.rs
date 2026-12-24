@@ -6,9 +6,10 @@
 //! and touches come here for the native loop, which runs the window's app on
 //! the activity's thread beside the first.
 //!
-//! The two windows share one focus. Hardware keys and controller buttons are
-//! the activity's window's, whichever screen was touched last: where the
-//! system moves the focus to that screen, the panel passes its keys on.
+//! Hardware keys and controller buttons are the activity's window's,
+//! whichever screen was touched last: where the system sends them to that
+//! screen (it moves the focus there, or gives each screen its own), the panel
+//! passes them on.
 //!
 //! The window outlives its surface: Java takes the panel away while the
 //! activity is stopped and shows it again. When the screen itself goes, the

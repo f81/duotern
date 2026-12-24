@@ -52,6 +52,8 @@ final class SecondScreen implements DisplayManager.DisplayListener {
     private static final int REFUSED_MAX = 40;
     // How long the focus may take from one of the app's two windows to the other.
     private static final long FOCUS_MOVES_MS = 200;
+    // How long the panel's screen may take to give it a focus of its own, where it has one.
+    private static final long OWN_FOCUS_MS = 1000;
     // What nativeSecondAxes gets, in its order (second.rs).
     private static final int[] AXES = {
         MotionEvent.AXIS_X, MotionEvent.AXIS_Y, MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ,
@@ -69,6 +71,7 @@ final class SecondScreen implements DisplayManager.DisplayListener {
     // The activity's window has the focus.
     private boolean activityFocus;
     private final Runnable focusLost;
+    private final Runnable focusSettled = this::settleFocus;
     private Panel panel;
     private int refused;
     private final Runnable show = this::update;
@@ -108,31 +111,59 @@ final class SecondScreen implements DisplayManager.DisplayListener {
     }
 
     /**
-     * The activity's window got the focus, or lost it. Some systems move the focus to the
-     * screen touched last; the panel takes it then, and native code gets its keys and
-     * controller buttons all the same. Where the focus stays put, the panel leaves it
-     * there, so that touching the panel closes no keyboard on the main screen.
+     * The activity's window got the focus, or lost it. Most systems have one focus for all
+     * screens: the panel leaves it to the activity's window, so that touching the panel
+     * closes no keyboard on the main screen, and takes it once that window lost it. On
+     * handhelds with two screens each may have one of its own (Retroid's, AYN's): keys and
+     * the controller then go to the screen touched last, and Android says that the app
+     * isn't responding when no window there takes them, so the panel keeps its screen's.
+     * Native code gets the keys and controller buttons either way.
      */
     void setActivityFocus(boolean focus) {
         activityFocus = focus;
-        if (panel != null) {
-            panel.takeFocus(!focus);
-        }
+        offerFocus();
         tellFocus();
     }
 
-    /** Whether the panel has the focus. */
+    /** Whether the panel has the focus: the only one, or its screen's own. */
     boolean hasFocus() {
         return panel != null && panel.focus;
     }
 
-    /** The app has the focus while one of its windows does, or it is between the two. */
+    /**
+     * Offers the panel the focus. While the activity's window has it, it takes a moment to
+     * tell whether the panel gets one as well.
+     */
+    private void offerFocus() {
+        handler.removeCallbacks(focusSettled);
+        if (panel == null || !panel.up) {
+            return;
+        }
+        if (activityFocus) {
+            handler.postDelayed(focusSettled, OWN_FOCUS_MS);
+        } else {
+            panel.takeFocus(true);
+        }
+    }
+
+    private void settleFocus() {
+        if (panel != null && activityFocus) {
+            panel.own |= panel.focus;
+            panel.takeFocus(panel.own);
+        }
+    }
+
+    /**
+     * The app has the focus while one of its windows does, or it is between the two; the
+     * panel's own says nothing of the activity's window, over which another may be.
+     */
     private void tellFocus() {
+        boolean focus = activityFocus || hasFocus() && !panel.own;
         handler.removeCallbacks(focusLost);
-        if (!activityFocus && !hasFocus() && panel != null) {
+        if (!focus && panel != null) {
             handler.postDelayed(focusLost, FOCUS_MOVES_MS);
         } else {
-            activity.tellFocus(activityFocus || hasFocus());
+            activity.tellFocus(focus);
         }
     }
 
@@ -315,8 +346,12 @@ final class SecondScreen implements DisplayManager.DisplayListener {
      * stay: only a window with the focus may hide them, and this one rarely has it.
      */
     private final class Panel extends Presentation implements SurfaceHolder.Callback {
+        // Its window shows.
+        private boolean up;
         // It has the focus.
         private boolean focus;
+        // That is its screen's own: the activity's window has one too.
+        private boolean own;
 
         Panel(Display display) {
             super(activity, display, android.R.style.Theme_DeviceDefault_NoActionBar);
@@ -326,7 +361,7 @@ final class SecondScreen implements DisplayManager.DisplayListener {
         protected void onCreate(Bundle savedInstanceState) {
             super.onCreate(savedInstanceState);
             setCancelable(false);
-            takeFocus(!activityFocus);
+            takeFocus(true);
             Window window = getWindow();
             window.setBackgroundDrawable(new ColorDrawable(Color.BLACK));
             WindowManager.LayoutParams params = window.getAttributes();
@@ -340,10 +375,14 @@ final class SecondScreen implements DisplayManager.DisplayListener {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         }
 
-        /** Has the panel take the focus where the system offers it, or never. */
+        /**
+         * Has the panel take the focus where the system offers it, or never. The keyboard
+         * stays with the activity's window while that has the focus too.
+         */
         void takeFocus(boolean take) {
             int never = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
-            getWindow().setFlags(take ? 0 : never, never);
+            int keysOnly = WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM;
+            getWindow().setFlags(!take ? never : activityFocus ? keysOnly : 0, never | keysOnly);
         }
 
         @Override
@@ -351,6 +390,7 @@ final class SecondScreen implements DisplayManager.DisplayListener {
             super.onWindowFocusChanged(hasFocus);
             focus = hasFocus;
             if (panel == this) {
+                offerFocus();
                 tellFocus();
             }
         }
@@ -395,6 +435,10 @@ final class SecondScreen implements DisplayManager.DisplayListener {
         @Override
         public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
             StencilActivity.nativeSecondSurface(holder.getSurface());
+            up = true;
+            if (panel == this) {
+                offerFocus();
+            }
         }
 
         @Override
